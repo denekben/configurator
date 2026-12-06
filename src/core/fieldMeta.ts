@@ -111,6 +111,21 @@ export const FIELD_META: Record<string, FieldMeta> = {
     label: 'Режим подбора (конденсатоотводчик)',
     section: 'condensateTrap',
   },
+  'condensateTrap.trapDu': {
+  label: 'Ду конденсатоотводчика (ручной)',
+  section: 'condensateTrap',
+  optionalWhen: () => true,
+},
+'condensateTrap.trapDesignDeltaP': {
+  label: 'Расчётный перепад (ручной)',
+  section: 'condensateTrap',
+  optionalWhen: () => true,
+},
+'condensateTrap.trapSelectedDeltaP': {
+  label: 'Выбранный перепад (ручной)',
+  section: 'condensateTrap',
+  optionalWhen: () => true,
+},
 
   // === Регулирующий клапан ===
   'controlValve.mode': { label: 'Режим подбора (РК)', section: 'controlValve' },
