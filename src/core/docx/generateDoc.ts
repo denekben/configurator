@@ -19,7 +19,7 @@ function templateFileName(schemeKind: InputData['design']['schemeKind']): string
     case 'scheme3':
       return 'documentation_template_3.docx';
     default:
-      return 'documentation_template.docx';
+      return 'documentation_template_0.docx';
   }
 }
 
