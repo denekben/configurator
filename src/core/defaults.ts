@@ -113,8 +113,6 @@ export const EMPTY_INPUT: InputData = {
   choicePump: {
     pumpName: '',
     pumpCode: '',
-    headM: null,
-    flowM3h: null,
   },
   design: {
     systemName: '',
@@ -131,34 +129,35 @@ export const EMPTY_INPUT: InputData = {
 export const DEFAULT_INPUT: InputData = {
   calcMode: { calcMode: 'manual' },
   steamFlow: {
-    steamTempC: 158,
-    steamPressureBar: 4.8,
-    condensateTempC: 90,
-    condensateLinePressureBar: 0.3,
+    steamTempC: 170,
+    steamPressureBar: 6.9,
+    condensateTempC: 70,
+    condensateLinePressureBar: 0,
   },
   steamThermo: {
-    enthalpySteam: 2762.8,
-    enthalpyCondensate: 576.33,
+    enthalpySteam: 2767.89,
+    enthalpyCondensate: 293.019,
     specificVolumeSteam: 0.272462,
     specificVolumeAfterValve: 0.789827,
   },
   system: {
-    loadKw: 149,
-    supplyTempC: 90,
-    returnTempC: 65,
-    hydraulicLossM: 6,
-    staticPressureM: 1,
+    loadKw: 314.01,
+    supplyTempC: 80,
+    returnTempC: 60,
+    hydraulicLossM: 35,
+    staticPressureM: 0,
+    systemVolumeL: 0,
     designPressureBar: 10,
   },
   scheme: {
     primary: {
       hasSeparator: 'yes',
       hasAccountingPrimary: 'yes',
-      trapReserve: '2x50',
+      trapReserve: 'none',
     },
     secondary: {
       hxReserve: '2x100',
-      pumpReserve: '3x50',
+      pumpReserve: '2x100',
       hasAccountingSecondary: 'yes',
     },
     makeup: {
@@ -169,7 +168,7 @@ export const DEFAULT_INPUT: InputData = {
   },
   pumps: {
     pumpCount: 1,
-    hxLossM: 2.769,
+    hxLossM: 2.5,
     reserveM: 2,
     extraLossM: 0,
     mode: 'auto',
@@ -180,18 +179,18 @@ export const DEFAULT_INPUT: InputData = {
   },
   condensateTrap: {
     trapReserveFactor: 2.5,
-    trapDu: '25',
-    trapDesignDeltaP: '4.5',
-    trapSelectedDeltaP: '10',
+    trapDu: '',
+    trapDesignDeltaP: '',
+    trapSelectedDeltaP: '',
     mode: 'auto',
   },
   controlValve: {
     valveDeltaPAssumed: 0.3,
     valveType: 'VFS-2R',
     valveDu: '25',
-    actuatorControl: 'impulse',
-    actuatorVoltage: '220',
-    actuatorSuSd: 'no_spring',
+    actuatorControl: 'analog',
+    actuatorVoltage: '24',
+    actuatorSuSd: 'spring',
     mode: 'auto',
   },
   safetyValve: {
@@ -201,21 +200,21 @@ export const DEFAULT_INPUT: InputData = {
   secondaryCircuit: {
     mode: 'auto',
     secondaryPreliminarySpeed: 0.8,
-    secondaryStandardDu: '50',
+    secondaryStandardDu: '65',
     editStandardDu: false,
   },
   makeUp: {
     makeupVolumeCoef: '15',
     makeupPreliminarySpeed: 0.8,
-    makeupStandardDu: '15',
+    makeupStandardDu: '32',
     editStandardDu: false,
     mode: 'auto',
   },
   secondaryArmature: {
     connectionType: 'thread',
-    valveName: 'BVR-R',
-    checkValveName: 'NRV_R',
-    filterName: 'FVR-R',
+    valveName: 'RJIP_Standard_FF',
+    checkValveName: 'RIDAN_ZOD',
+    filterName: 'FSF',
     mode: 'auto',
   },
   makeupArmature: {
@@ -236,10 +235,8 @@ export const DEFAULT_INPUT: InputData = {
     margin: 96.8,
   },
   choicePump: {
-    pumpName: 'RMV 5-3F',
-    pumpCode: '015P2164',
-    headM: 5.425,
-    flowM3h: 11,
+    pumpName: 'RMV 15-4F',
+    pumpCode: '015P2220',
   },
   design: {
     systemName: 'Система вентиляции',

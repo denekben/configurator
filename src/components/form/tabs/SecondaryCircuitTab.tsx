@@ -14,6 +14,13 @@ import {
   Select,
   MenuItem,
   FormHelperText,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Paper,
 } from '@mui/material';
 import { SectionCard } from '../../controls/SectionCard';
 import { TextControl } from '../../controls/TextControl';
@@ -25,14 +32,19 @@ import {
   calcSecondaryFlow,
   calcSecondaryEstimatedDu,
   calcSecondaryActualSpeed,
+  AUTO_SECONDARY_SPEED_MS,
+  SECONDARY_STANDARD_DUS,
+  selectSecondaryStandardDu,
 } from '../../../core/calc/secondaryCircuitTabCalc';
 
 const REQUIRED_MSG = 'Обязательное поле';
 const NEGATIVE_MSG = 'Значение не может быть отрицательным';
 const MODE_REQUIRED_MSG = 'Выберите режим подбора';
 
-const STANDARD_DUS = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300]
-  .map(v => ({ value: String(v), label: String(v) }));
+const STANDARD_DUS = SECONDARY_STANDARD_DUS.map(v => ({
+  value: String(v),
+  label: String(v),
+}));
 
 function toNumberOrNull(v: unknown): number | null {
   if (v === undefined || v === null || v === '') return null;
@@ -51,6 +63,7 @@ export function SecondaryCircuitTab() {
   const tabModeRaw = useWatch({ control, name: 'secondaryCircuit.mode' });
   const tabMode = tabModeRaw ?? '';
   const modeEmpty = tabMode === '';
+  const isAuto = tabMode === 'auto';
   const isManual = tabMode === 'manual';
 
   // Входные данные
@@ -72,25 +85,25 @@ export function SecondaryCircuitTab() {
   const loadKwEmpty = loadKw === null;
   const supplyTempCEmpty = supplyTempC === null;
   const returnTempCEmpty = returnTempC === null;
-  const preliminarySpeedEmpty = preliminarySpeed === null;
+  const preliminarySpeedEmpty = !isAuto && preliminarySpeed === null;
 
-  // Ду обязателен всегда, вне зависимости от чекбокса «Редактировать»
-  const standardDuEmpty = isEmptyString(standardDuInput);
+  // Ду обязателен только в ручном
+  const standardDuEmpty = isManual && isEmptyString(standardDuInput);
 
   // Отрицательные значения
   const loadKwNegative = loadKw !== null && loadKw < 0;
   const supplyTempCNegative = supplyTempC !== null && supplyTempC < 0;
   const returnTempCNegative = returnTempC !== null && returnTempC < 0;
-  const preliminarySpeedNegative = preliminarySpeed !== null && preliminarySpeed < 0;
+  const preliminarySpeedNegative = !isAuto && preliminarySpeed !== null && preliminarySpeed < 0;
 
-  // Общие ошибки — всегда
+  // Общие ошибки
   const commonErrors =
     modeEmpty ||
     loadKwEmpty || loadKwNegative ||
     supplyTempCEmpty || supplyTempCNegative ||
     returnTempCEmpty || returnTempCNegative;
 
-  // Локальные ошибки — только в ручном режиме
+  // Локальные ошибки — только в ручном
   const manualErrors =
     isManual &&
     (preliminarySpeedEmpty || preliminarySpeedNegative || standardDuEmpty);
@@ -98,22 +111,38 @@ export function SecondaryCircuitTab() {
   const hasInputErrors = commonErrors || manualErrors;
   const canCalc = !hasInputErrors;
 
-  // 1. Расход — только при валидном вводе
+  // В авто скорость фиксирована
+  const effectiveSpeedMs = isAuto
+    ? AUTO_SECONDARY_SPEED_MS
+    : preliminarySpeed;
+
+  // 1. Расход
   const flow = canCalc && loadKw && supplyTempC && returnTempC
     ? calcSecondaryFlow(loadKw, supplyTempC, returnTempC)
     : 0;
 
   // 2. Ориентировочный Ду
-  const estimatedDu = canCalc && flow && preliminarySpeed
-    ? calcSecondaryEstimatedDu(flow, preliminarySpeed)
+  const estimatedDu = canCalc && flow && effectiveSpeedMs
+    ? calcSecondaryEstimatedDu(flow, effectiveSpeedMs)
     : 0;
 
-  // 3. Скорость воды при стандартном Ду
-  const actualSpeed = canCalc && flow && standardDuNum
-    ? calcSecondaryActualSpeed(flow, standardDuNum)
-    : 0;
+  // 3. Авто: подбор Ду и скорости
+  const autoResult = isAuto && canCalc && flow > 0
+    ? selectSecondaryStandardDu(flow)
+    : null;
 
-  // Сохранение результатов (вложенные пути results.secondaryCircuit.*).
+  // 4. Итоговые Ду и скорость
+  const effectiveStandardDu = isAuto
+    ? (autoResult?.dn ?? null)
+    : standardDuNum;
+
+  const actualSpeed = isAuto
+    ? (autoResult?.speed ?? 0)
+    : (canCalc && flow && standardDuNum
+        ? calcSecondaryActualSpeed(flow, standardDuNum)
+        : 0);
+
+  // Сохранение результатов
   useEffect(() => {
     if (!canCalc) {
       setValue('results.secondaryCircuit.secondaryFlowM3h', undefined);
@@ -125,11 +154,20 @@ export function SecondaryCircuitTab() {
     }
 
     setValue('results.secondaryCircuit.secondaryFlowM3h', flow);
-    setValue('results.secondaryCircuit.secondaryPreliminarySpeed', preliminarySpeed ?? undefined);
+    setValue('results.secondaryCircuit.secondaryPreliminarySpeed', effectiveSpeedMs ?? undefined);
     setValue('results.secondaryCircuit.secondaryEstimatedDuMm', estimatedDu);
-    setValue('results.secondaryCircuit.secondaryStandardDuMm', standardDuNum ?? undefined);
+    setValue('results.secondaryCircuit.secondaryStandardDuMm', effectiveStandardDu ?? undefined);
     setValue('results.secondaryCircuit.secondaryActualSpeedMs', actualSpeed);
-  }, [canCalc, flow, preliminarySpeed, estimatedDu, standardDuNum, actualSpeed, setValue]);
+
+    if (isAuto) {
+      setValue(
+        'secondaryCircuit.secondaryStandardDu',
+        effectiveStandardDu !== null ? String(effectiveStandardDu) : '',
+      );
+    }
+  }, [
+    canCalc, flow, effectiveSpeedMs, estimatedDu, effectiveStandardDu, actualSpeed, setValue,
+  ]);
 
   // LaTeX
   const flowFormula = flow > 0
@@ -137,14 +175,14 @@ export function SecondaryCircuitTab() {
     : '';
 
   const estimatedDuFormula = estimatedDu > 0
-    ? `d' = 18.8 \\cdot \\sqrt{\\frac{${flow.toFixed(6)}}{${preliminarySpeed}}} = ${estimatedDu.toFixed(6)}`
+    ? `d' = 18.8 \\cdot \\sqrt{\\frac{${flow.toFixed(6)}}{${effectiveSpeedMs}}} = ${estimatedDu.toFixed(6)}`
     : '';
 
-  const actualSpeedFormula = actualSpeed > 0
-    ? `v = ${flow.toFixed(6)} \\cdot \\left(\\frac{18.8}{${standardDuNum}}\\right)^2 = ${actualSpeed.toFixed(6)}`
-    : '';
+  const actualSpeedFormula =
+    actualSpeed > 0 && effectiveStandardDu
+      ? `v = ${flow.toFixed(6)} \\cdot \\left(\\frac{18.8}{${effectiveStandardDu}}\\right)^2 = ${actualSpeed.toFixed(6)}`
+      : '';
 
-  // Хелпер приоритета: пусто → отрицательное
   const buildHelper = (empty: boolean, negative: boolean): string | undefined =>
     empty ? REQUIRED_MSG : negative ? NEGATIVE_MSG : undefined;
 
@@ -195,6 +233,7 @@ export function SecondaryCircuitTab() {
         </SectionCard>
       </GlobalDataWrapper>
 
+      {/* Доп. параметры — только в ручном */}
       {isManual && (
         <>
           <SectionCard title="Дополнительные параметры Вторичного контура">
@@ -264,43 +303,115 @@ export function SecondaryCircuitTab() {
               )}
             />
           </SectionCard>
-
-          {canCalc && (
-            <>
-              <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
-              <Box>
-                <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
-
-                <ResultRow
-                  label="Расход"
-                  value={flow.toFixed(6)}
-                  unit="м³/ч"
-                  latexFormulaWithNumbers={flowFormula}
-                />
-                <ResultRow
-                  label="Ориентировочный Ду"
-                  value={estimatedDu.toFixed(6)}
-                  unit="мм"
-                  latexFormulaWithNumbers={estimatedDuFormula}
-                />
-                <ResultRow
-                  label="Скорость воды"
-                  value={actualSpeed.toFixed(6)}
-                  unit="м/с"
-                  latexFormulaWithNumbers={actualSpeedFormula}
-                />
-              </Box>
-            </>
-          )}
         </>
       )}
 
-      {!isManual && !modeEmpty && (
-        <Box sx={{ mt: 4, p: 4, textAlign: 'center', bgcolor: '#fafafa', borderRadius: 2, border: '1px dashed #ccc' }}>
-          <Typography color="text.secondary">
-            В автоматическом режиме параметры вторичного контура подбираются автоматически.
-          </Typography>
-        </Box>
+      {/* Результаты — в обоих режимах */}
+      {canCalc && (
+        <>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
+
+            <ResultRow
+              label="Расход"
+              value={flow.toFixed(6)}
+              unit="м³/ч"
+              latexFormulaWithNumbers={flowFormula}
+            />
+
+            <ResultRow
+              label="Скорость в первом приближении"
+              value={effectiveSpeedMs !== null ? effectiveSpeedMs.toFixed(6) : '—'}
+              unit="м/с"
+            />
+
+            <ResultRow
+              label="Ориентировочный Ду"
+              value={estimatedDu.toFixed(6)}
+              unit="мм"
+              latexFormulaWithNumbers={estimatedDuFormula}
+            />
+
+            {/* Авто: табличка Ду × Скорость + стандартный Ду */}
+            {isAuto && (
+              <>
+                {autoResult === null ? (
+                  <FormHelperText error sx={{ mx: 1.75, mt: 1, color: 'error.main' }}>
+                    Не удалось подобрать стандартный Ду: скорость при всех стандартных Ду
+                    превышает {AUTO_SECONDARY_SPEED_MS} м/с.
+                  </FormHelperText>
+                ) : (
+                  <>
+
+
+                    {/* Табличка «Ду × Скорость» с подсветкой выбранной строки */}
+                    <TableContainer component={Paper} variant="outlined" sx={{ my: 3 }}>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow sx={{ bgcolor: '#f5f5f5' }}>
+                            <TableCell sx={{ fontWeight: 'bold' }} align="center">
+                              Ду, мм
+                            </TableCell>
+                            <TableCell sx={{ fontWeight: 'bold' }} align="center">
+                              Скорость, м/с
+                            </TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {SECONDARY_STANDARD_DUS.map((dn) => {
+                            const speed = calcSecondaryActualSpeed(flow, dn);
+                            const isSelected = dn === autoResult.dn;
+                            const fits = speed > 0 && speed <= AUTO_SECONDARY_SPEED_MS;
+                            return (
+                              <TableRow
+                                key={dn}
+                                sx={
+                                  isSelected
+                                    ? { bgcolor: '#fdecea', '& td': { fontWeight: 'bold' } }
+                                    : undefined
+                                }
+                              >
+                                <TableCell align="center">{dn}</TableCell>
+                                <TableCell
+                                  align="center"
+                                  sx={!fits ? { color: 'text.disabled' } : undefined}
+                                >
+                                  {speed > 0 ? speed.toFixed(6) : '—'}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                    <ResultRow
+                      label="Скорость воды"
+                      value={autoResult.speed.toFixed(6)}
+                      unit="м/с"
+                      latexFormulaWithNumbers={actualSpeedFormula}
+                    />
+                    <ResultRow
+                      label="Стандартный Ду (наименьший стандартный, при котором Скорость воды ≤ Скорость воды в первом приближении)"
+                      value={String(autoResult.dn)}
+                      unit="мм"
+                    />
+                  </>
+                )}
+              </>
+            )}
+
+            {/* Ручной: скорость при выбранном Ду */}
+            {isManual && (
+              <ResultRow
+                label="Скорость воды"
+                value={actualSpeed.toFixed(6)}
+                unit="м/с"
+                latexFormulaWithNumbers={actualSpeedFormula}
+              />
+            )}
+          </Box>
+        </>
       )}
     </Box>
   );

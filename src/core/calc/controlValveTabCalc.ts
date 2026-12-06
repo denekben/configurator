@@ -48,6 +48,21 @@ export interface ValveCodeSelection {
 }
 
 // ---------------------------------------------------------------------------
+// Константы авторежима (ответы заказчика)
+// ---------------------------------------------------------------------------
+
+/** Перепад на клапане в авторежиме, бар (вопрос 7). */
+export const AUTO_VALVE_DELTA_P_BAR = 0.2;
+
+/** Единственный тип РК для паровых блоков (вопрос 8). */
+export const STEAM_VALVE_TYPE = 'VFS-2R' as const;
+
+/** Параметры привода в авторежиме (вопросы E47:E49). */
+export const AUTO_ACTUATOR_CONTROL = 'impulse' as const;   // «импульсное»
+export const AUTO_ACTUATOR_VOLTAGE = 220 as const;         // 220 В
+export const AUTO_ACTUATOR_SU_SD = 'no_spring' as const;   // «Без пружины»
+
+// ---------------------------------------------------------------------------
 // Утилиты
 // ---------------------------------------------------------------------------
 /**
@@ -71,6 +86,17 @@ function parseDnToNumber(
   if (typeof dn === 'number') return dn;
   const m = String(dn).match(/\d+(?:[.,]\d+)?/);
   return m ? parseFloat(m[0].replace(',', '.')) : 0;
+}
+
+/**
+ * Убирает суффикс Kvs из Ду: "15 (0,63)" → "15", "20" → "20".
+ * Нужно, чтобы в спецификацию/результаты попадал «чистый» Ду
+ * (15, 20, 25...), а не "15 (0,63)".
+ */
+function stripKvsSuffix(dn: string | number): string {
+  const s = String(dn).trim();
+  const m = s.match(/^(\d+)/);
+  return m ? m[1] : s;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,11 +163,10 @@ export function calcValveDeltaP(flowKgH: number, kv: number, p1Bar: number): num
 }
 
 // ---------------------------------------------------------------------------
-// Электроприводы: подбор по ВВЕДЁННЫМ параметрам (VFS-2R)
+// Электроприводы: подбор по параметрам (VFS-2R)
 // ---------------------------------------------------------------------------
 /**
  * Подбор электропривода VFS-2R по Ду, напряжению, типу управления и SU|SD.
- * Используется, когда valveType === 'VFS-2R'.
  *
  * Особенность JSON: в каталоге VFS-2R есть только Ду 80 и 200.
  * Поэтому ищем «по группе»:
@@ -239,5 +264,56 @@ export function selectValveCode(
     name: found.name,
     code: found.code,
     price: found.price,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// VFS-2R: авто-подбор Kv и Ду по расчётному Kv
+// ---------------------------------------------------------------------------
+export interface VfsValveSelection {
+  dn: string;
+  kvs: number;
+  code: string;
+  name: string;
+  price: number;
+}
+
+/**
+ * Авто-подбор Kv и Ду для VFS-2R.
+ *
+ * Логика (ответ заказчика, вопросы 10–11):
+ * - Из таблицы VFS-2R берём строки (dn, kvs).
+ * - Оставляем те, где kvs >= kvRequired.
+ * - Выбираем строку с НАИМЕНЬШИМ kvs (наименьший подходящий).
+ * - Возвращаем { dn, kvs, code, name, price } этой строки.
+ *
+ * Если ни одна не подошла — null (нужен клапан с большим Kvs).
+ */
+export function selectVfsValveByKv(
+  kvRequired: number,
+): VfsValveSelection | null {
+  if (!kvRequired || kvRequired <= 0) return null;
+
+  // @ts-ignore
+  const rows: ValveComponent[] =
+    valveData.sections.regulating_valves['VFS-2R']?.rows || [];
+
+  let best: ValveComponent | null = null;
+
+  for (const r of rows) {
+    if (r.kvs == null || r.kvs < kvRequired) continue;
+    if (best === null || r.kvs < best.kvs) {
+      best = r;
+    }
+  }
+
+  if (!best) return null;
+
+  return {
+    dn: stripKvsSuffix(best.dn),
+    kvs: best.kvs,
+    code: best.code,
+    name: best.name,
+    price: best.price,
   };
 }

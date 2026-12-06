@@ -8,9 +8,10 @@ import {
   TextField,
   Typography,
   FormHelperText,
+  Divider,
 } from '@mui/material';
 import { SectionCard } from '../../controls/SectionCard';
-import { TextControl } from '../../controls/TextControl';
+import { ResultRow } from '../ResultRow';
 import type { InputData } from '../../../core/types';
 import {
   searchPumpsByName,
@@ -39,18 +40,21 @@ export function ChoicePumpTab() {
   // Текущие значения из формы
   const pumpName = useWatch({ control, name: 'choicePump.pumpName' }) ?? '';
   const pumpCode = useWatch({ control, name: 'choicePump.pumpCode' }) ?? '';
-  const headMInput = useWatch({ control, name: 'choicePump.headM' });
-  const flowM3hInput = useWatch({ control, name: 'choicePump.flowM3h' });
+
+  // Результаты расчёта (из PumpsTab)
+  const pumpFlowResult = useWatch({ control, name: 'results.pumps.pumpFlowM3h' });
+  const pumpHeadResult = useWatch({ control, name: 'results.pumps.pumpHeadM' });
+
+  const pumpFlowNum = toNumberOrNull(pumpFlowResult);
+  const pumpHeadNum = toNumberOrNull(pumpHeadResult);
 
   // Опции для автокомплитов
   const nameOptions = useMemo(() => searchPumpsByName(pumpName), [pumpName]);
   const codeOptions = useMemo(() => searchPumpsByCode(pumpCode), [pumpCode]);
 
-  // Обязательность
+  // Обязательность (только для name/code — напор и расход больше не вводятся)
   const nameEmpty = isEmptyString(pumpName);
   const codeEmpty = isEmptyString(pumpCode);
-  const headMEmpty = toNumberOrNull(headMInput) === null;
-  const flowM3hEmpty = toNumberOrNull(flowM3hInput) === null;
 
   // Проверка согласованности «код ↔ название»
   const codeMatchesName = useMemo(() => {
@@ -68,8 +72,10 @@ export function ChoicePumpTab() {
   const nameError = nameEmpty || mismatch;
   const codeError = codeEmpty || mismatch;
 
+  // Показывать результаты расчёта, если есть хоть что-то
+  const hasResults = pumpFlowNum !== null || pumpHeadNum !== null;
+
   // При выборе из списка — синхронизируем второе поле.
-  // Сигнатура совместима с freeSolo: value может быть string.
   const handleSelectByName = (
     _e: unknown,
     value: PumpCatalogItem | string | null,
@@ -215,30 +221,37 @@ export function ChoicePumpTab() {
             />
           )}
         />
-
-        {/* Напор и расход — ручной ввод */}
-        <TextControl
-          name="choicePump.headM"
-          label="Напор насоса, м.вод.ст."
-          control={control}
-          type="number"
-          error={headMEmpty}
-          helperText={headMEmpty ? REQUIRED_MSG : undefined}
-        />
-        <TextControl
-          name="choicePump.flowM3h"
-          label="Расход насоса, м³/ч"
-          control={control}
-          type="number"
-          error={flowM3hEmpty}
-          helperText={flowM3hEmpty ? REQUIRED_MSG : undefined}
-        />
       </SectionCard>
 
       {mismatch && (
         <FormHelperText error sx={{ mx: 1.75, mt: 1 }}>
           {MISMATCH_MSG}
         </FormHelperText>
+      )}
+
+      {/* Результаты расчёта из PumpsTab — только для чтения */}
+      {hasResults && (
+        <>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
+
+            {pumpFlowNum !== null && (
+              <ResultRow
+                label="Расход насоса"
+                value={pumpFlowNum.toFixed(6)}
+                unit="м³/ч"
+              />
+            )}
+            {pumpHeadNum !== null && (
+              <ResultRow
+                label="Напор насоса"
+                value={pumpHeadNum.toFixed(6)}
+                unit="м.вод.ст."
+              />
+            )}
+          </Box>
+        </>
       )}
     </Box>
   );

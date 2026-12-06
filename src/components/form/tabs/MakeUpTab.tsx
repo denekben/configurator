@@ -14,6 +14,13 @@ import {
   Select,
   MenuItem,
   FormHelperText,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Paper,
 } from '@mui/material';
 import { SectionCard } from '../../controls/SectionCard';
 import { TextControl } from '../../controls/TextControl';
@@ -26,6 +33,10 @@ import {
   calcMakeupFlow,
   calcMakeupEstimatedDu,
   calcMakeupActualSpeed,
+  AUTO_MAKEUP_VOLUME_COEF,
+  AUTO_MAKEUP_SPEED_MS,
+  MAKEUP_STANDARD_DUS,
+  selectMakeupStandardDu,
 } from '../../../core/calc/makeUpTabCalc';
 
 const REQUIRED_MSG = 'Обязательное поле';
@@ -48,6 +59,7 @@ export function MakeUpTab() {
   const tabModeRaw = useWatch({ control, name: 'makeUp.mode' });
   const tabMode = tabModeRaw ?? '';
   const modeEmpty = tabMode === '';
+  const isAuto = tabMode === 'auto';
   const isManual = tabMode === 'manual';
 
   const loadKwInput = useWatch({ control, name: 'system.loadKw' });
@@ -60,18 +72,26 @@ export function MakeUpTab() {
 
   const loadKw = toNumberOrNull(loadKwInput);
   const systemVolumeL = toNumberOrNull(systemVolumeLInput);
-  const volumeCoef = toNumberOrNull(volumeCoefInput);
   const preliminarySpeed = toNumberOrNull(preliminarySpeedInput);
   const standardDuNum = toNumberOrNull(standardDuInput);
 
+  // В авто — фиксированные значения (по ответам заказчика).
+  const volumeCoef = isAuto
+    ? AUTO_MAKEUP_VOLUME_COEF
+    : toNumberOrNull(volumeCoefInput);
+
+  const effectiveSpeedMs = isAuto
+    ? AUTO_MAKEUP_SPEED_MS
+    : preliminarySpeed;
+
   const loadKwEmpty = loadKw === null;
-  const volumeCoefEmpty = isEmptyString(volumeCoefInput);
-  const preliminarySpeedEmpty = preliminarySpeed === null;
-  const standardDuEmpty = isEmptyString(standardDuInput);
+  const volumeCoefEmpty = !isAuto && isEmptyString(volumeCoefInput);
+  const preliminarySpeedEmpty = !isAuto && preliminarySpeed === null;
+  const standardDuEmpty = isManual && isEmptyString(standardDuInput);
 
   const loadKwNegative = loadKw !== null && loadKw < 0;
   const systemVolumeLNegative = systemVolumeL !== null && systemVolumeL < 0;
-  const preliminarySpeedNegative = preliminarySpeed !== null && preliminarySpeed < 0;
+  const preliminarySpeedNegative = !isAuto && preliminarySpeed !== null && preliminarySpeed < 0;
 
   const commonErrors =
     modeEmpty ||
@@ -84,20 +104,31 @@ export function MakeUpTab() {
   const hasInputErrors = commonErrors || manualErrors;
   const canCalc = !hasInputErrors;
 
-  const standardDus = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300]
-    .map(v => ({ value: String(v), label: String(v) }));
+  const standardDus = MAKEUP_STANDARD_DUS.map(v => ({ value: String(v), label: String(v) }));
 
   const flow = canCalc
     ? calcMakeupFlow(loadKw ?? 0, volumeCoef ?? 0, systemVolumeL ?? undefined)
     : 0;
 
-  const estimatedDu = (canCalc && flow && preliminarySpeed)
-    ? calcMakeupEstimatedDu(flow, preliminarySpeed)
+  const estimatedDu = (canCalc && flow && effectiveSpeedMs)
+    ? calcMakeupEstimatedDu(flow, effectiveSpeedMs)
     : 0;
 
-  const actualSpeed = (canCalc && flow && standardDuNum)
-    ? calcMakeupActualSpeed(flow, standardDuNum)
-    : 0;
+  // АВТО: подбор Ду и скорости
+  const autoResult = isAuto && canCalc && flow > 0
+    ? selectMakeupStandardDu(flow)
+    : null;
+
+  // Финальные Ду и скорость
+  const effectiveStandardDu = isAuto
+    ? (autoResult?.dn ?? null)
+    : standardDuNum;
+
+  const actualSpeed = isAuto
+    ? (autoResult?.speed ?? 0)
+    : (canCalc && flow && standardDuNum
+        ? calcMakeupActualSpeed(flow, standardDuNum)
+        : 0);
 
   // Сохранение результатов (вложенные пути results.makeUp.*).
   useEffect(() => {
@@ -116,17 +147,23 @@ export function MakeUpTab() {
       volumeCoef != null ? String(volumeCoef) : undefined,
     );
     setValue('results.makeUp.makeupFlowM3h', flow);
-    setValue('results.makeUp.makeupPreliminarySpeed', preliminarySpeed ?? undefined);
-    setValue('results.makeUp.makeupEstimatedDuMm', estimatedDu);
-    setValue('results.makeUp.makeupStandardDuMm', standardDuNum ?? undefined);
-    setValue('results.makeUp.makeupActualSpeedMs', actualSpeed);
+    setValue('results.makeUp.makeupPreliminarySpeed', effectiveSpeedMs ?? undefined);
+    setValue(
+      'results.makeUp.makeupEstimatedDuMm',
+      estimatedDu > 0 ? estimatedDu : undefined,
+    );
+    setValue('results.makeUp.makeupStandardDuMm', effectiveStandardDu ?? undefined);
+    setValue(
+      'results.makeUp.makeupActualSpeedMs',
+      actualSpeed > 0 ? actualSpeed : undefined,
+    );
   }, [
     canCalc,
     volumeCoef,
     flow,
-    preliminarySpeed,
+    effectiveSpeedMs,
     estimatedDu,
-    standardDuNum,
+    effectiveStandardDu,
     actualSpeed,
     setValue,
   ]);
@@ -140,11 +177,11 @@ export function MakeUpTab() {
     : '';
 
   const estimatedDuFormula = estimatedDu > 0
-    ? `d' = 18.8 \\cdot \\sqrt{\\frac{${flow.toFixed(6)}}{${preliminarySpeed}}} = ${estimatedDu.toFixed(6)}`
+    ? `d' = 18.8 \\cdot \\sqrt{\\frac{${flow.toFixed(6)}}{${effectiveSpeedMs}}} = ${estimatedDu.toFixed(6)}`
     : '';
 
-  const actualSpeedFormula = actualSpeed > 0
-    ? `v = ${flow.toFixed(6)} \\cdot \\left(\\frac{18.8}{${standardDuNum}}\\right)^2 = ${actualSpeed.toFixed(6)}`
+  const actualSpeedFormula = actualSpeed > 0 && effectiveStandardDu
+    ? `v = ${flow.toFixed(6)} \\cdot \\left(\\frac{18.8}{${effectiveStandardDu}}\\right)^2 = ${actualSpeed.toFixed(6)}`
     : '';
 
   const buildHelper = (empty: boolean, negative: boolean): string | undefined =>
@@ -189,123 +226,200 @@ export function MakeUpTab() {
         </SectionCard>
       </GlobalDataWrapper>
 
+      {/* Доп. параметры — только в ручном */}
       {isManual && (
-        <>
-          <SectionCard title="Дополнительные параметры Подпитки">
-            <SelectControl
-              name="makeUp.makeupVolumeCoef"
-              label="Коэффициент объёма, л/кВт"
-              control={control}
-              options={[
-                { value: '15', label: '15' },
-                { value: '8.5', label: '8.5' },
-              ]}
-              error={volumeCoefEmpty}
-              helperText={volumeCoefEmpty ? REQUIRED_MSG : undefined}
-            />
+        <SectionCard title="Дополнительные параметры Подпитки">
+          <SelectControl
+            name="makeUp.makeupVolumeCoef"
+            label="Коэффициент объёма, л/кВт"
+            control={control}
+            options={[
+              { value: '15', label: '15' },
+              { value: '8.5', label: '8.5' },
+            ]}
+            error={volumeCoefEmpty}
+            helperText={volumeCoefEmpty ? REQUIRED_MSG : undefined}
+          />
 
-            <TextControl
-              name="makeUp.makeupPreliminarySpeed"
-              label="Скорость в первом приближении, м/с"
-              control={control}
-              type="number"
-              error={preliminarySpeedEmpty || preliminarySpeedNegative}
-              helperText={buildHelper(preliminarySpeedEmpty, preliminarySpeedNegative)}
-            />
+          <TextControl
+            name="makeUp.makeupPreliminarySpeed"
+            label="Скорость в первом приближении, м/с"
+            control={control}
+            type="number"
+            error={preliminarySpeedEmpty || preliminarySpeedNegative}
+            helperText={buildHelper(preliminarySpeedEmpty, preliminarySpeedNegative)}
+          />
 
-            <Controller
-              name="makeUp.editStandardDu"
-              control={control}
-              render={({ field }) => (
-                <Tooltip title="Может повлиять на расчёты других компонентов">
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={!!field.value}
-                        onChange={(e) => field.onChange(e.target.checked)}
-                        size="small"
-                      />
-                    }
-                    label={
-                      <Typography variant="body2" color="text.secondary">
-                        Редактировать Ду (повлияет на Выбор запорной арматуры (Подпитка))
-                      </Typography>
-                    }
-                    sx={{ mt: -1, mb: -1.5 }}
-                  />
-                </Tooltip>
-              )}
-            />
+          <Controller
+            name="makeUp.editStandardDu"
+            control={control}
+            render={({ field }) => (
+              <Tooltip title="Может повлиять на расчёты других компонентов">
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={!!field.value}
+                      onChange={(e) => field.onChange(e.target.checked)}
+                      size="small"
+                    />
+                  }
+                  label={
+                    <Typography variant="body2" color="text.secondary">
+                      Редактировать Ду (повлияет на Выбор запорной арматуры (Подпитка))
+                    </Typography>
+                  }
+                  sx={{ mt: -1, mb: -1.5 }}
+                />
+              </Tooltip>
+            )}
+          />
 
-            <Controller
-              name="makeUp.makeupStandardDu"
-              control={control}
-              render={({ field }) => (
-                <FormControl
-                  fullWidth
-                  size="small"
-                  error={standardDuEmpty}
-                  disabled={!editStandardDu}
+          <Controller
+            name="makeUp.makeupStandardDu"
+            control={control}
+            render={({ field }) => (
+              <FormControl
+                fullWidth
+                size="small"
+                error={standardDuEmpty}
+                disabled={!editStandardDu}
+              >
+                <InputLabel id="makeup-standard-du-label">Стандартный Ду</InputLabel>
+                <Select
+                  labelId="makeup-standard-du-label"
+                  id="makeup-standard-du-select"
+                  value={field.value ?? ''}
+                  label="Стандартный Ду"
+                  onChange={(e) => field.onChange(e.target.value)}
+                  onBlur={field.onBlur}
+                  inputRef={field.ref}
                 >
-                  <InputLabel id="makeup-standard-du-label">Стандартный Ду</InputLabel>
-                  <Select
-                    labelId="makeup-standard-du-label"
-                    id="makeup-standard-du-select"
-                    value={field.value ?? ''}
-                    label="Стандартный Ду"
-                    onChange={(e) => field.onChange(e.target.value)}
-                    onBlur={field.onBlur}
-                    inputRef={field.ref}
-                  >
-                    {standardDus.map(opt => (
-                      <MenuItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                  {standardDuEmpty && (
-                    <FormHelperText>{REQUIRED_MSG}</FormHelperText>
-                  )}
-                </FormControl>
-              )}
-            />
-          </SectionCard>
-
-          {canCalc && (
-            <>
-              <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
-              <Box>
-                <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
-                <ResultRow
-                  label="Расход"
-                  value={flow.toFixed(6)}
-                  unit="м³/ч"
-                  latexFormulaWithNumbers={flowFormula}
-                />
-                <ResultRow
-                  label="Ориентировочный Ду"
-                  value={estimatedDu.toFixed(6)}
-                  unit="мм"
-                  latexFormulaWithNumbers={estimatedDuFormula}
-                />
-                <ResultRow
-                  label="Скорость воды"
-                  value={actualSpeed.toFixed(6)}
-                  unit="м/с"
-                  latexFormulaWithNumbers={actualSpeedFormula}
-                />
-              </Box>
-            </>
-          )}
-        </>
+                  {standardDus.map(opt => (
+                    <MenuItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+                {standardDuEmpty && (
+                  <FormHelperText>{REQUIRED_MSG}</FormHelperText>
+                )}
+              </FormControl>
+            )}
+          />
+        </SectionCard>
       )}
 
-      {!isManual && !modeEmpty && (
-        <Box sx={{ mt: 4, p: 4, textAlign: 'center', bgcolor: '#fafafa', borderRadius: 2, border: '1px dashed #ccc' }}>
-          <Typography color="text.secondary">
-            В автоматическом режиме параметры подпитки подбираются автоматически.
-          </Typography>
-        </Box>
+      {/* Результаты — в обоих режимах */}
+      {canCalc && (
+        <>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
+
+            <ResultRow
+              label="Коэффициент объёма"
+              value={volumeCoef !== null ? String(volumeCoef) : '—'}
+              unit="л/кВт"
+            />
+
+            <ResultRow
+              label="Расход"
+              value={flow.toFixed(6)}
+              unit="м³/ч"
+              latexFormulaWithNumbers={flowFormula}
+            />
+
+            <ResultRow
+              label="Скорость в первом приближении"
+              value={effectiveSpeedMs !== null ? effectiveSpeedMs.toFixed(6) : '—'}
+              unit="м/с"
+            />
+
+            <ResultRow
+              label="Ориентировочный Ду"
+              value={estimatedDu.toFixed(6)}
+              unit="мм"
+              latexFormulaWithNumbers={estimatedDuFormula}
+            />
+
+            {/* Авто: табличка Ду × Скорость + стандартный Ду */}
+            {isAuto && (
+              <>
+                {autoResult === null ? (
+                  <FormHelperText error sx={{ mx: 1.75, mt: 1, color: 'error.main' }}>
+                    Не удалось подобрать стандартный Ду: скорость при всех стандартных Ду
+                    превышает {AUTO_MAKEUP_SPEED_MS} м/с.
+                  </FormHelperText>
+                ) : (
+                  <>
+                    {/* Табличка «Ду × Скорость» с подсветкой выбранной строки */}
+                    <TableContainer component={Paper} variant="outlined" sx={{ my: 3 }}>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow sx={{ bgcolor: '#f5f5f5' }}>
+                            <TableCell sx={{ fontWeight: 'bold' }} align="center">
+                              Ду, мм
+                            </TableCell>
+                            <TableCell sx={{ fontWeight: 'bold' }} align="center">
+                              Скорость, м/с
+                            </TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {MAKEUP_STANDARD_DUS.map((dn) => {
+                            const speed = calcMakeupActualSpeed(flow, dn);
+                            const isSelected = dn === autoResult.dn;
+                            const fits = speed > 0 && speed <= AUTO_MAKEUP_SPEED_MS;
+                            return (
+                              <TableRow
+                                key={dn}
+                                sx={
+                                  isSelected
+                                    ? { bgcolor: '#fdecea', '& td': { fontWeight: 'bold' } }
+                                    : undefined
+                                }
+                              >
+                                <TableCell align="center">{dn}</TableCell>
+                                <TableCell
+                                  align="center"
+                                  sx={!fits ? { color: 'text.disabled' } : undefined}
+                                >
+                                  {speed > 0 ? speed.toFixed(6) : '—'}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+
+                    <ResultRow
+                      label="Скорость воды"
+                      value={autoResult.speed.toFixed(6)}
+                      unit="м/с"
+                      latexFormulaWithNumbers={actualSpeedFormula}
+                    />
+                    <ResultRow
+                      label="Стандартный Ду (наименьший стандартный, при котором Скорость воды ≤ Скорость воды в первом приближении)"
+                      value={String(autoResult.dn)}
+                      unit="мм"
+                    />
+                  </>
+                )}
+              </>
+            )}
+
+            {/* Ручной: скорость при выбранном Ду */}
+            {isManual && (
+              <ResultRow
+                label="Скорость воды"
+                value={actualSpeed.toFixed(6)}
+                unit="м/с"
+                latexFormulaWithNumbers={actualSpeedFormula}
+              />
+            )}
+          </Box>
+        </>
       )}
     </Box>
   );

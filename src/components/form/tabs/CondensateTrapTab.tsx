@@ -1,6 +1,6 @@
 // src/components/form/tabs/CondensateTrapTab.tsx
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import {
   Box,
@@ -26,11 +26,16 @@ import { GlobalDataWrapper } from '../GlobalDataWrapper';
 import { ResultRow } from '../ResultRow';
 import type { InputData } from '../../../core/types';
 import { calcSteamFlow } from '../../../core/calc/steamPipeTabCalc';
-import { getSelectedTrapCapacity } from '../../../core/calc/condensateTrapTabCalc';
-
-const TRAP_DUS = [25, 40, 50];
-const DELTA_P_OPTIONS = [0.1, 0.3, 0.5, 0.7, 1, 1.5, 2, 3, 4.5, 6, 7, 8, 9, 10, 12, 14];
-const TRAP_TYPES = [4.5, 10, 14];
+import {
+  getSelectedTrapCapacity,
+  AUTO_TRAP_RESERVE_FACTOR,
+  TRAP_DESIGN_DELTA_P_OPTIONS,
+  TRAP_TYPE_DELTA_P_OPTIONS,
+  TRAP_DUS,
+  selectTrapDesignDeltaP,
+  selectTrapTypeDeltaP,
+  selectTrapDu,
+} from '../../../core/calc/condensateTrapTabCalc';
 
 const RESERVE_MIN = 2;
 const RESERVE_MAX = 3;
@@ -50,6 +55,7 @@ export function CondensateTrapTab() {
   const tabModeRaw = useWatch({ control, name: 'condensateTrap.mode' });
   const tabMode = tabModeRaw ?? '';
   const modeEmpty = tabMode === '';
+  const isAuto = tabMode === 'auto';
   const isManual = tabMode === 'manual';
 
   const loadKwInput = useWatch({ control, name: 'system.loadKw' });
@@ -59,10 +65,24 @@ export function CondensateTrapTab() {
   const condensatePressureInput = useWatch({ control, name: 'steamFlow.condensateLinePressureBar' });
   const trapReserveFactorInput = useWatch({ control, name: 'condensateTrap.trapReserveFactor' });
 
-  // Пользовательский выбор — вложенные пути results.trap.*
+  const prevModeRef = useRef<string>('');
+
+  // Ручной выбор (в авто не используется)
   const selectedDu = watch('results.trap.trapDu');
   const selectedDeltaP = watch('results.trap.trapDesignDeltaP');
   const selectedTrapType = watch('results.trap.trapTypeDeltaP');
+
+  useEffect(() => {
+    const prev = prevModeRef.current;
+    prevModeRef.current = tabMode;
+
+    if (prev && prev !== tabMode && isManual) {
+      setValue('results.trap.trapDu', undefined);
+      setValue('results.trap.trapDesignDeltaP', undefined);
+      setValue('results.trap.trapTypeDeltaP', undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabMode]);
 
   // 1. Приведение к числам
   const loadKw = toNumberOrNull(loadKwInput);
@@ -70,11 +90,11 @@ export function CondensateTrapTab() {
   const enthalpyCondensate = toNumberOrNull(enthalpyCondensateInput);
   const steamPressure = toNumberOrNull(steamPressureInput);
   const condensatePressure = toNumberOrNull(condensatePressureInput);
-  const trapReserveFactor = toNumberOrNull(trapReserveFactorInput);
 
-  const designDeltaPNum = toNumberOrNull(selectedDeltaP);
-  const selectedTrapTypeNum = toNumberOrNull(selectedTrapType);
-  const selectedDuNum = toNumberOrNull(selectedDu);
+  // В авторежиме запас фиксирован — 2.5
+  const trapReserveFactor = isAuto
+    ? AUTO_TRAP_RESERVE_FACTOR
+    : toNumberOrNull(trapReserveFactorInput);
 
   // 2. Валидация обязательности
   const loadKwEmpty = loadKw === null;
@@ -82,7 +102,8 @@ export function CondensateTrapTab() {
   const enthalpyCondensateEmpty = enthalpyCondensate === null;
   const steamPressureEmpty = steamPressure === null;
   const condensatePressureEmpty = condensatePressure === null;
-  const reserveEmpty = trapReserveFactor === null;
+  // В авто reserve всегда 2.5 — не валидируем
+  const reserveEmpty = !isAuto && trapReserveFactor === null;
 
   // 2a. Валидация отрицательных значений
   const loadKwNegative = loadKw !== null && loadKw < 0;
@@ -90,11 +111,15 @@ export function CondensateTrapTab() {
   const enthalpyCondensateNegative = enthalpyCondensate !== null && enthalpyCondensate < 0;
   const steamPressureNegative = steamPressure !== null && steamPressure < 0;
   const condensatePressureNegative = condensatePressure !== null && condensatePressure < 0;
-  const reserveNegative = trapReserveFactor !== null && trapReserveFactor < 0;
+  const reserveNegative =
+    !isAuto && trapReserveFactor !== null && trapReserveFactor < 0;
 
-  // 3. Валидация диапазона запаса 2–3
+  // 3. Валидация диапазона запаса 2–3 (только ручной)
   const reserveOutOfRange =
-    !reserveEmpty && !reserveNegative &&
+    !isAuto &&
+    !reserveEmpty &&
+    !reserveNegative &&
+    trapReserveFactor !== null &&
     (trapReserveFactor < RESERVE_MIN || trapReserveFactor > RESERVE_MAX);
 
   // 4. Есть ли ошибки во входных полях
@@ -110,9 +135,9 @@ export function CondensateTrapTab() {
   const canCalc = !hasInputErrors;
 
   // 5. Ручной режим: обязательные селекты
-  const duMissing = isManual && selectedDuNum === null;
-  const deltaPMissing = isManual && designDeltaPNum === null;
-  const trapTypeMissing = isManual && selectedTrapTypeNum === null;
+  const duMissing = isManual && toNumberOrNull(selectedDu) === null;
+  const deltaPMissing = isManual && toNumberOrNull(selectedDeltaP) === null;
+  const trapTypeMissing = isManual && toNumberOrNull(selectedTrapType) === null;
 
   // 6. Расчёты
   const steamFlow =
@@ -130,27 +155,44 @@ export function CondensateTrapTab() {
       ? steamFlow * trapReserveFactor
       : 0;
 
-  // 7. Итоговая пропускная способность
+  // 7. Авторежим: подбор designDeltaP, typeDeltaP, du
+  const autoDesignDeltaP = isAuto ? selectTrapDesignDeltaP(deltaP) : null;
+  const autoTypeDeltaP = isAuto && steamPressure !== null
+    ? selectTrapTypeDeltaP(steamPressure)
+    : null;
+  const autoDuResult = isAuto && canCalc
+    ? selectTrapDu(autoDesignDeltaP, autoTypeDeltaP, requiredFlow)
+    : null;
+
+  // Финальные выбранные значения для отображения
+  const effectiveDesignDeltaP = isAuto ? autoDesignDeltaP : toNumberOrNull(selectedDeltaP);
+  const effectiveTypeDeltaP = isAuto ? autoTypeDeltaP : toNumberOrNull(selectedTrapType);
+  const effectiveDu = isAuto ? (autoDuResult?.du ?? null) : toNumberOrNull(selectedDu);
+
+  // 8. Итоговая пропускная способность
   const finalCapacity =
-    isManual &&
-    selectedDuNum !== null &&
-    designDeltaPNum !== null &&
-    selectedTrapTypeNum !== null
-      ? getSelectedTrapCapacity(selectedDuNum, designDeltaPNum, selectedTrapTypeNum)
+    effectiveDu !== null &&
+    effectiveDesignDeltaP !== null &&
+    effectiveTypeDeltaP !== null
+      ? getSelectedTrapCapacity(effectiveDu, effectiveDesignDeltaP, effectiveTypeDeltaP)
       : null;
 
-  // 8. Проверка достаточности
+  // 9. Проверка достаточности
   const isSufficient = finalCapacity !== null && finalCapacity >= requiredFlow;
 
-  // 9. Выбран тип, но пропускной способности нет
+  // Авто: не удалось подобрать Ду
+  const autoDuNotFound =
+    isAuto && canCalc && autoDuResult === null;
+
+  // Ручной: выбран тип, но capacity нет
   const capacityMissing =
     isManual &&
-    selectedDuNum !== null &&
-    designDeltaPNum !== null &&
-    selectedTrapTypeNum !== null &&
+    effectiveDu !== null &&
+    effectiveDesignDeltaP !== null &&
+    effectiveTypeDeltaP !== null &&
     finalCapacity === null;
 
-  // 10. Сохранение вычисляемых результатов (вложенные пути results.trap.*)
+  // 10. Сохранение результатов
   useEffect(() => {
     if (!canCalc) {
       setValue('results.trap.trapSteamFlowKgH', undefined);
@@ -159,6 +201,11 @@ export function CondensateTrapTab() {
       setValue('results.trap.trapRequiredFlowKgH', undefined);
       setValue('results.trap.trapActualCapacityKgH', undefined);
       setValue('results.trap.trapIsSufficient', undefined);
+      if (isAuto) {
+        setValue('results.trap.trapDu', undefined);
+        setValue('results.trap.trapDesignDeltaP', undefined);
+        setValue('results.trap.trapTypeDeltaP', undefined);
+      }
       return;
     }
 
@@ -166,6 +213,13 @@ export function CondensateTrapTab() {
     setValue('results.trap.trapReserveFactor', trapReserveFactor ?? undefined);
     setValue('results.trap.trapDeltaP', deltaP);
     setValue('results.trap.trapRequiredFlowKgH', requiredFlow);
+
+    if (isAuto) {
+      setValue('results.trap.trapDesignDeltaP', autoDesignDeltaP ?? undefined);
+      setValue('results.trap.trapTypeDeltaP', autoTypeDeltaP ?? undefined);
+      setValue('results.trap.trapDu', autoDuResult?.du ?? undefined);
+    }
+
     setValue('results.trap.trapActualCapacityKgH', finalCapacity ?? undefined);
     setValue('results.trap.trapIsSufficient', isSufficient);
   }, [
@@ -177,6 +231,10 @@ export function CondensateTrapTab() {
     finalCapacity,
     isSufficient,
     setValue,
+    isAuto,
+    autoDesignDeltaP,
+    autoTypeDeltaP,
+    autoDuResult,
   ]);
 
   // 11. LaTeX
@@ -191,7 +249,7 @@ export function CondensateTrapTab() {
       : '';
 
   const requiredFlowFormula =
-    requiredFlow > 0
+    requiredFlow > 0 && trapReserveFactor
       ? `G_{тр} = ${steamFlow.toFixed(6)} \\cdot ${trapReserveFactor} = ${requiredFlow.toFixed(6)}`
       : '';
 
@@ -210,6 +268,12 @@ export function CondensateTrapTab() {
     if (negative) return NEGATIVE_MSG;
     return rangeMsg;
   };
+
+  // Показывать табличку: в ручном — после выбора designDeltaP;
+  // в авто — если удалось подобрать designDeltaP.
+  const showTable =
+    canCalc &&
+    effectiveDesignDeltaP !== null;
 
   return (
     <Box>
@@ -278,24 +342,28 @@ export function CondensateTrapTab() {
         </SectionCard>
       </GlobalDataWrapper>
 
-      <SectionCard title="Дополнительные параметры Конденсатоотводчика">
-        <TextControl
-          name="condensateTrap.trapReserveFactor"
-          label={`Запас на расход (${RESERVE_MIN}-${RESERVE_MAX})`}
-          control={control}
-          type="number"
-          error={reserveEmpty || reserveNegative || reserveOutOfRange}
-          helperText={buildHelper(
-            reserveEmpty,
-            reserveNegative,
-            reserveOutOfRange
-              ? `Вне диапазона ${RESERVE_MIN}–${RESERVE_MAX} (сейчас ${trapReserveFactor?.toFixed(6)}).`
-              : undefined,
-          )}
-        />
-      </SectionCard>
+      {/* Блок «Доп. параметры» — только в ручном режиме.
+          В авторежиме запас фиксирован (AUTO_TRAP_RESERVE_FACTOR = 2.5). */}
+      {isManual && (
+        <SectionCard title="Дополнительные параметры Конденсатоотводчика">
+          <TextControl
+            name="condensateTrap.trapReserveFactor"
+            label={`Запас на расход (${RESERVE_MIN}-${RESERVE_MAX})`}
+            control={control}
+            type="number"
+            error={reserveEmpty || reserveNegative || reserveOutOfRange}
+            helperText={buildHelper(
+              reserveEmpty,
+              reserveNegative,
+              reserveOutOfRange
+                ? `Вне диапазона ${RESERVE_MIN}–${RESERVE_MAX} (сейчас ${trapReserveFactor?.toFixed(6)}).`
+                : undefined,
+            )}
+          />
+        </SectionCard>
+      )}
 
-      {canCalc && isManual && (
+      {canCalc && (
         <>
           <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
           <Box>
@@ -318,134 +386,165 @@ export function CondensateTrapTab() {
             />
 
             <ResultRow
+              label="Запас на расход"
+              value={trapReserveFactor !== null ? trapReserveFactor.toFixed(6) : '—'}
+              unit=""
+            />
+
+            <ResultRow
               label="Расход для конденсатоотводчика"
               value={requiredFlow.toFixed(6)}
               unit="кг/ч"
               latexFormulaWithNumbers={requiredFlowFormula}
             />
 
-            {/* 4. Выбор расчётного перепада */}
-            <FormControl
-              fullWidth
-              size="small"
-              error={deltaPMissing}
-              variant="outlined"
-              sx={{ mb: 2 }}
-            >
-              <InputLabel>Выбор расчётного перепада (бар)</InputLabel>
-              <Select
-                value={selectedDeltaP ?? ''}
-                label="Выбор расчётного перепада (бар)"
-                onChange={(e) => {
-                  const v = String(e.target.value);
-                  setValue('results.trap.trapDesignDeltaP', v === '' ? undefined : Number(v));
-                }}
-              >
-                {DELTA_P_OPTIONS.map((dp) => (
-                  <MenuItem key={dp} value={dp}>
-                    {dp}
-                  </MenuItem>
-                ))}
-              </Select>
-              {deltaPMissing && (
-                <FormHelperText sx={helperSx}>{REQUIRED_MSG}</FormHelperText>
-              )}
-            </FormControl>
-
-            {selectedDeltaP && (
-              <ResultRow
-                label="Давление пара"
-                value={steamPressure !== null ? steamPressure.toFixed(6) : '—'}
-                unit="бар"
-              />
-            )}
-
-            {designDeltaPNum !== null && (
-              <Box
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
-                  gap: 2,
-                  mb: 3,
-                }}
-              >
+            {/* Ручной режим: селекты */}
+            {isManual && (
+              <>
                 <FormControl
                   fullWidth
                   size="small"
-                  error={trapTypeMissing || capacityMissing}
+                  error={deltaPMissing}
                   variant="outlined"
+                  sx={{ mb: 2 }}
                 >
-                  <InputLabel>Выбор перепада конденсатоотводчика (бар)</InputLabel>
+                  <InputLabel>Выбор расчётного перепада (бар)</InputLabel>
                   <Select
-                    value={selectedTrapType ?? ''}
-                    label="Выбор перепада конденсатоотводчика (бар)"
+                    value={selectedDeltaP ?? ''}
+                    label="Выбор расчётного перепада (бар)"
                     onChange={(e) => {
                       const v = String(e.target.value);
-                      setValue('results.trap.trapTypeDeltaP', v === '' ? undefined : Number(v));
+                      setValue('results.trap.trapDesignDeltaP', v === '' ? undefined : Number(v));
                     }}
                   >
-                    {TRAP_TYPES.map((dp) => (
+                    {TRAP_DESIGN_DELTA_P_OPTIONS.map((dp) => (
                       <MenuItem key={dp} value={dp}>
                         {dp}
                       </MenuItem>
                     ))}
                   </Select>
-
-                  {trapTypeMissing && (
+                  {deltaPMissing && (
                     <FormHelperText sx={helperSx}>{REQUIRED_MSG}</FormHelperText>
-                  )}
-
-                  {capacityMissing && (
-                    <FormHelperText sx={helperSx}>
-                      Для Ду {selectedDu} мм, расчётного перепада {selectedDeltaP} бар и типа{' '}
-                      {selectedTrapType} бар пропускной способности нет.
-                    </FormHelperText>
                   )}
                 </FormControl>
 
-                <FormControl
-                  fullWidth
-                  size="small"
-                  error={duMissing || capacityMissing}
-                  variant="outlined"
-                >
-                  <InputLabel>Выбор Ду (мм)</InputLabel>
-                  <Select
-                    value={selectedDu ?? ''}
-                    label="Выбор Ду (мм)"
-                    onChange={(e) => {
-                      const v = String(e.target.value);
-                      setValue('results.trap.trapDu', v === '' ? undefined : Number(v));
+                {toNumberOrNull(selectedDeltaP) !== null && (
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
+                      gap: 2,
+                      mb: 3,
                     }}
                   >
-                    {TRAP_DUS.map((du) => (
-                      <MenuItem key={du} value={du}>
-                        {du}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                  {duMissing && (
-                    <FormHelperText sx={helperSx}>{REQUIRED_MSG}</FormHelperText>
-                  )}
-                  {capacityMissing && (
-                    <FormHelperText sx={helperSx}>
-                      Для Ду {selectedDu} мм, расчётного перепада {selectedDeltaP} бар и типа{' '}
-                      {selectedTrapType} бар пропускной способности нет.
-                    </FormHelperText>
-                  )}
-                </FormControl>
+                    <FormControl
+                      fullWidth
+                      size="small"
+                      error={trapTypeMissing || capacityMissing}
+                      variant="outlined"
+                    >
+                      <InputLabel>Выбор перепада конденсатоотводчика (бар)</InputLabel>
+                      <Select
+                        value={selectedTrapType ?? ''}
+                        label="Выбор перепада конденсатоотводчика (бар)"
+                        onChange={(e) => {
+                          const v = String(e.target.value);
+                          setValue('results.trap.trapTypeDeltaP', v === '' ? undefined : Number(v));
+                        }}
+                      >
+                        {TRAP_TYPE_DELTA_P_OPTIONS.map((dp) => (
+                          <MenuItem key={dp} value={dp}>
+                            {dp}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                      {trapTypeMissing && (
+                        <FormHelperText sx={helperSx}>{REQUIRED_MSG}</FormHelperText>
+                      )}
+                      {capacityMissing && (
+                        <FormHelperText sx={helperSx}>
+                          Для Ду {selectedDu} мм, расчётного перепада {selectedDeltaP} бар и типа{' '}
+                          {selectedTrapType} бар пропускной способности нет.
+                        </FormHelperText>
+                      )}
+                    </FormControl>
+
+                    <FormControl
+                      fullWidth
+                      size="small"
+                      error={duMissing || capacityMissing}
+                      variant="outlined"
+                    >
+                      <InputLabel>Выбор Ду (мм)</InputLabel>
+                      <Select
+                        value={selectedDu ?? ''}
+                        label="Выбор Ду (мм)"
+                        onChange={(e) => {
+                          const v = String(e.target.value);
+                          setValue('results.trap.trapDu', v === '' ? undefined : Number(v));
+                        }}
+                      >
+                        {TRAP_DUS.map((du) => (
+                          <MenuItem key={du} value={du}>
+                            {du}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                      {duMissing && (
+                        <FormHelperText sx={helperSx}>{REQUIRED_MSG}</FormHelperText>
+                      )}
+                      {capacityMissing && (
+                        <FormHelperText sx={helperSx}>
+                          Для Ду {selectedDu} мм, расчётного перепада {selectedDeltaP} бар и типа{' '}
+                          {selectedTrapType} бар пропускной способности нет.
+                        </FormHelperText>
+                      )}
+                    </FormControl>
+                  </Box>
+                )}
+              </>
+            )}
+
+            {/* Авторежим: показываем выбранные значения */}
+            {isAuto && (
+              <Box sx={{ display: 'grid', gap: 1, mb: 3 }}>
+                {autoDuNotFound ? (
+                  <FormHelperText error sx={helperSx}>
+                    Не удалось подобрать конденсатоотводчик: расход {requiredFlow.toFixed(6)} кг/ч
+                    превышает пропускную способность всех вариантов при расчётном перепаде{' '}
+                    {effectiveDesignDeltaP ?? '—'} бар и типе {effectiveTypeDeltaP ?? '—'} бар.
+                  </FormHelperText>
+                ) : (
+                  <>
+                    <ResultRow
+                      label="Расчётный перепад (наибольший стандартный ≤ Перепад давления)"
+                      value={effectiveDesignDeltaP !== null ? String(effectiveDesignDeltaP) : '—'}
+                      unit="бар"
+                    />
+                    <ResultRow
+                      label="Выбранный перепад (наименьший стандартный ≥ Давление пара)"
+                      value={effectiveTypeDeltaP !== null ? String(effectiveTypeDeltaP) : '—'}
+                      unit="бар"
+                    />
+                    <ResultRow
+                      label="Ду конденсатоотводчика (наименьший стандартный подходящий)"
+                      value={effectiveDu !== null ? String(effectiveDu) : '—'}
+                      unit="мм"
+                    />
+                  </>
+                )}
               </Box>
             )}
 
-            {/* Табличка «Ду × Тип» */}
-            {designDeltaPNum !== null && (
+            {/* Табличка «Ду × Тип» — в ручном и в авто */}
+            {showTable && (
               <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
                 <Table size="small">
                   <TableHead>
                     <TableRow sx={{ bgcolor: '#f5f5f5' }}>
                       <TableCell sx={{ fontWeight: 'bold' }}>Тип (перепад)</TableCell>
                       {TRAP_DUS.map((du) => {
-                        const isDuSelected = selectedDuNum !== null && du === selectedDuNum;
+                        const isDuSelected = effectiveDu !== null && du === effectiveDu;
                         return (
                           <TableCell
                             key={du}
@@ -463,9 +562,9 @@ export function CondensateTrapTab() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {TRAP_TYPES.map((type) => {
+                    {TRAP_TYPE_DELTA_P_OPTIONS.map((type) => {
                       const isTypeSelected =
-                        selectedTrapTypeNum !== null && type === selectedTrapTypeNum;
+                        effectiveTypeDeltaP !== null && type === effectiveTypeDeltaP;
                       return (
                         <TableRow
                           key={type}
@@ -481,10 +580,10 @@ export function CondensateTrapTab() {
                           <TableCell>{type} бар</TableCell>
                           {TRAP_DUS.map((du) => {
                             const isDuSelected =
-                              selectedDuNum !== null && du === selectedDuNum;
+                              effectiveDu !== null && du === effectiveDu;
                             const capacity = getSelectedTrapCapacity(
                               du,
-                              designDeltaPNum,
+                              effectiveDesignDeltaP!,
                               type,
                             );
                             return (
@@ -509,16 +608,16 @@ export function CondensateTrapTab() {
               </TableContainer>
             )}
 
-            {/* 9. Итог + проверка достаточности */}
+            {/* Итог + проверка достаточности */}
             {!capacityMissing &&
-              designDeltaPNum !== null &&
-              selectedTrapTypeNum !== null &&
-              selectedTrapType && (
+              !autoDuNotFound &&
+              effectiveTypeDeltaP !== null &&
+              effectiveDu !== null && (
                 <>
                   {finalCapacity !== null && (
                     <>
                       <ResultRow
-                        label={`Пропускная способность при перепаде ${selectedTrapType} бар (расчётный ${selectedDeltaP} бар) и Ду ${selectedDu}`}
+                        label={`Пропускная способность при перепаде ${effectiveTypeDeltaP} бар (расчётный ${effectiveDesignDeltaP} бар) и Ду ${effectiveDu}`}
                         value={finalCapacity.toString()}
                         unit="кг/ч"
                       />
@@ -537,7 +636,7 @@ export function CondensateTrapTab() {
         </>
       )}
 
-      {!isManual && !modeEmpty && (
+      {!isManual && !isAuto && !modeEmpty && (
         <Box
           sx={{
             mt: 4,
@@ -549,7 +648,7 @@ export function CondensateTrapTab() {
           }}
         >
           <Typography color="text.secondary">
-            В автоматическом режиме параметры конденсатоотводчика подбираются автоматически.
+            Выберите режим подбора.
           </Typography>
         </Box>
       )}

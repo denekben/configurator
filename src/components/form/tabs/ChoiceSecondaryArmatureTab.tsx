@@ -1,32 +1,22 @@
-// src/components/form/tabs/SecondaryArmatureTab.tsx
+// src/components/form/tabs/ChoiceSecondaryArmatureTab.tsx
 
-import { Controller, useFormContext, useWatch } from 'react-hook-form';
+import { useEffect, useMemo } from 'react';
+import { useFormContext, useWatch } from 'react-hook-form';
 import {
   Box,
   Typography,
   Divider,
-  Checkbox,
-  FormControlLabel,
-  Tooltip,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
   FormHelperText,
 } from '@mui/material';
 import { SectionCard } from '../../controls/SectionCard';
-import { TextControl } from '../../controls/TextControl';
 import { SelectControl } from '../../controls/SelectControl';
 import { RadioControl } from '../../controls/RadioControl';
-import { GlobalDataWrapper } from '../GlobalDataWrapper';
+import { ResultRow } from '../ResultRow';
 import type { InputData } from '../../../core/types';
+import { selectSecondaryArmature } from '../../../core/calc/choiceSecondaryArmatureTabCalc';
 
 const REQUIRED_MSG = 'Обязательное поле';
-const NEGATIVE_MSG = 'Значение не может быть отрицательным';
 const MODE_REQUIRED_MSG = 'Выберите режим подбора';
-
-const STANDARD_DUS = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300]
-  .map(v => ({ value: String(v), label: String(v) }));
 
 const CONNECTION_OPTIONS = [
   { value: 'thread', label: 'Резьба' },
@@ -69,35 +59,49 @@ function toNumberOrNull(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function ChoiceSecondaryArmatureTab() {
-  const { control } = useFormContext<InputData>();
+const CONNECTION_LABEL: Record<string, string> = {
+  thread: 'Резьба',
+  weld: 'Сварка',
+  flange: 'Фланец',
+  interflange: 'Межфланцевое',
+};
 
-  // Локальный режим — читаем как есть, без дефолта.
+const VALVE_LABEL: Record<string, string> = Object.fromEntries(
+  VALVE_OPTIONS.map(o => [o.value, o.label]),
+);
+
+const CHECK_LABEL: Record<string, string> = Object.fromEntries(
+  CHECK_VALVE_OPTIONS.map(o => [o.value, o.label]),
+);
+
+const FILTER_LABEL: Record<string, string> = Object.fromEntries(
+  FILTER_OPTIONS.map(o => [o.value, o.label]),
+);
+
+export function ChoiceSecondaryArmatureTab() {
+  const { control, setValue } = useFormContext<InputData>();
+
   const tabModeRaw = useWatch({ control, name: 'secondaryArmature.mode' });
   const tabMode = tabModeRaw ?? '';
   const modeEmpty = tabMode === '';
+  const isAuto = tabMode === 'auto';
   const isManual = tabMode === 'manual';
 
-  const editStandardDu = useWatch({ control, name: 'secondaryCircuit.editStandardDu' }) ?? false;
-
-  // Глобальные поля (видны только в авторежиме)
   const loadKwInput = useWatch({ control, name: 'system.loadKw' });
   const supplyTempCInput = useWatch({ control, name: 'system.supplyTempC' });
   const returnTempCInput = useWatch({ control, name: 'system.returnTempC' });
 
-  // Локальные поля
   const standardDuInput = useWatch({ control, name: 'secondaryCircuit.secondaryStandardDu' });
   const connectionTypeInput = useWatch({ control, name: 'secondaryArmature.connectionType' });
   const valveNameInput = useWatch({ control, name: 'secondaryArmature.valveName' });
   const checkValveNameInput = useWatch({ control, name: 'secondaryArmature.checkValveName' });
   const filterNameInput = useWatch({ control, name: 'secondaryArmature.filterName' });
 
-  // Приведение к числам
   const loadKwNum = toNumberOrNull(loadKwInput);
   const supplyTempCNum = toNumberOrNull(supplyTempCInput);
   const returnTempCNum = toNumberOrNull(returnTempCInput);
+  const standardDuNum = toNumberOrNull(standardDuInput);
 
-  // Валидация обязательности
   const loadKwEmpty = loadKwNum === null;
   const supplyTempCEmpty = supplyTempCNum === null;
   const returnTempCEmpty = returnTempCNum === null;
@@ -108,14 +112,64 @@ export function ChoiceSecondaryArmatureTab() {
   const checkValveNameEmpty = isEmptyString(checkValveNameInput);
   const filterNameEmpty = isEmptyString(filterNameInput);
 
-  // Отрицательные значения (только у числовых полей)
   const loadKwNegative = loadKwNum !== null && loadKwNum < 0;
   const supplyTempCNegative = supplyTempCNum !== null && supplyTempCNum < 0;
   const returnTempCNegative = returnTempCNum !== null && returnTempCNum < 0;
 
-  // Хелпер приоритета: пусто → отрицательное
-  const buildHelper = (empty: boolean, negative: boolean): string | undefined =>
-    empty ? REQUIRED_MSG : negative ? NEGATIVE_MSG : undefined;
+  // Общие ошибки (режим + входные поля в авто + Ду в ручном/авто)
+  const commonErrors =
+    modeEmpty ||
+    (isAuto
+      ? loadKwEmpty || loadKwNegative ||
+        supplyTempCEmpty || supplyTempCNegative ||
+        returnTempCEmpty || returnTempCNegative ||
+        standardDuEmpty
+      : standardDuEmpty);
+
+  // Ручной: обязательные селекты
+  const manualErrors =
+    isManual &&
+    (connectionTypeEmpty || valveNameEmpty || checkValveNameEmpty || filterNameEmpty);
+
+  const hasInputErrors = commonErrors || manualErrors;
+  const canCalc = !hasInputErrors;
+
+  // Авто-подбор (useMemo — чтобы ссылка не менялась при каждом рендере)
+  const autoResult = useMemo(
+    () =>
+      isAuto && canCalc && standardDuNum !== null
+        ? selectSecondaryArmature(standardDuNum)
+        : null,
+    [isAuto, canCalc, standardDuNum],
+  );
+
+  // В авто — записываем вычисленные значения в форму (чтобы buildSpec их видел)
+  useEffect(() => {
+    if (!isAuto) return;
+    if (!canCalc) {
+      setValue('secondaryArmature.connectionType', '');
+      setValue('secondaryArmature.valveName', '');
+      setValue('secondaryArmature.checkValveName', '');
+      setValue('secondaryArmature.filterName', '');
+      return;
+    }
+    setValue(
+      'secondaryArmature.connectionType',
+      (autoResult?.connectionType ?? '') as '' | 'thread' | 'weld' | 'flange' | 'interflange',
+    );
+    setValue(
+      'secondaryArmature.valveName',
+      (autoResult?.valveName ?? '') as '' | 'BVR-R' | 'BVS-R' | 'RIDAN_ZDM' | 'RJIP_Premium_FF' | 'RJIP_Premium_FF_Reducer_16' | 'RJIP_Premium_FF_Reducer_25' | 'RJIP_Premium_WW' | 'RJIP_Standard_FF' | 'RJIP_Standard_WW',
+    );
+    setValue(
+      'secondaryArmature.checkValveName',
+      (autoResult?.checkValveName ?? '') as '' | 'NRV_R' | 'NVD_812R' | 'RIDAN_ZOD',
+    );
+    setValue(
+      'secondaryArmature.filterName',
+      (autoResult?.filterName ?? '') as '' | 'FSF' | 'FVF_Standard' | 'FVR-R',
+    );
+  }, [isAuto, canCalc, autoResult, setValue]);
 
   return (
     <Box>
@@ -135,98 +189,9 @@ export function ChoiceSecondaryArmatureTab() {
 
       <Divider sx={{ mb: 3 }} />
 
-      {!isManual && !modeEmpty && (
-        <GlobalDataWrapper>
-          <SectionCard title="Данные по системам">
-            <TextControl
-              name="system.loadKw"
-              label="Мощность, кВт"
-              control={control}
-              type="number"
-              error={loadKwEmpty || loadKwNegative}
-              helperText={buildHelper(loadKwEmpty, loadKwNegative)}
-            />
-            <TextControl
-              name="system.supplyTempC"
-              label="Температура подачи, °C"
-              control={control}
-              type="number"
-              error={supplyTempCEmpty || supplyTempCNegative}
-              helperText={buildHelper(supplyTempCEmpty, supplyTempCNegative)}
-            />
-            <TextControl
-              name="system.returnTempC"
-              label="Температура обратки, °C"
-              control={control}
-              type="number"
-              error={returnTempCEmpty || returnTempCNegative}
-              helperText={buildHelper(returnTempCEmpty, returnTempCNegative)}
-            />
-          </SectionCard>
-        </GlobalDataWrapper>
-      )}
-
+      {/* Ручной — только 4 селекта (Ду не редактируется) */}
       {isManual && (
         <SectionCard title="Дополнительные параметры запорной арматуры (Вторичный контур)">
-          {/* Галочка «Редактировать Ду» — структура как в MakeUpTab */}
-          <Controller
-            name="secondaryCircuit.editStandardDu"
-            control={control}
-            render={({ field }) => (
-              <Tooltip title="Может повлиять на расчёты других компонентов">
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={!!field.value}
-                      onChange={(e) => field.onChange(e.target.checked)}
-                      size="small"
-                    />
-                  }
-                  label={
-                    <Typography variant="body2" color="text.secondary">
-                      Редактировать Ду (повлияет на Вторичный контур)
-                    </Typography>
-                  }
-                  sx={{ mt: -1, mb: -1.5 }}
-                />
-              </Tooltip>
-            )}
-          />
-
-          {/* Ду блокируется, пока не поставлена галочка «Редактировать Ду» */}
-          <Controller
-            name="secondaryCircuit.secondaryStandardDu"
-            control={control}
-            render={({ field }) => (
-              <FormControl
-                fullWidth
-                size="small"
-                error={standardDuEmpty}
-                disabled={!editStandardDu}
-              >
-                <InputLabel id="arm-secondary-standard-du-label">Ду</InputLabel>
-                <Select
-                  labelId="arm-secondary-standard-du-label"
-                  id="arm-secondary-standard-du-select"
-                  value={field.value ?? ''}
-                  label="Ду"
-                  onChange={(e) => field.onChange(e.target.value)}
-                  onBlur={field.onBlur}
-                  inputRef={field.ref}
-                >
-                  {STANDARD_DUS.map(opt => (
-                    <MenuItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </MenuItem>
-                  ))}
-                </Select>
-                {standardDuEmpty && (
-                  <FormHelperText>{REQUIRED_MSG}</FormHelperText>
-                )}
-              </FormControl>
-            )}
-          />
-
           <SelectControl
             name="secondaryArmature.connectionType"
             label="Тип присоединения"
@@ -260,6 +225,51 @@ export function ChoiceSecondaryArmatureTab() {
             helperText={filterNameEmpty ? REQUIRED_MSG : undefined}
           />
         </SectionCard>
+      )}
+
+      {/* Авто — результаты */}
+      {isAuto && canCalc && standardDuNum !== null && (
+        <>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
+
+            <ResultRow
+              label="Ду (из Вторичного контура)"
+              value={String(standardDuNum)}
+              unit="мм"
+            />
+
+            {autoResult === null ? (
+              <FormHelperText error sx={{ mx: 1.75, mt: 1, color: 'error.main' }}>
+                Не удалось подобрать арматуру: Ду некорректен.
+              </FormHelperText>
+            ) : (
+              <>
+                <ResultRow
+                  label="Тип присоединения"
+                  value={CONNECTION_LABEL[autoResult.connectionType] ?? autoResult.connectionType}
+                  unit=""
+                />
+                <ResultRow
+                  label="Наименование (запорный клапан)"
+                  value={VALVE_LABEL[autoResult.valveName] ?? autoResult.valveName}
+                  unit=""
+                />
+                <ResultRow
+                  label="Обратный клапан"
+                  value={CHECK_LABEL[autoResult.checkValveName] ?? autoResult.checkValveName}
+                  unit=""
+                />
+                <ResultRow
+                  label="Фильтр"
+                  value={FILTER_LABEL[autoResult.filterName] ?? autoResult.filterName}
+                  unit=""
+                />
+              </>
+            )}
+          </Box>
+        </>
       )}
     </Box>
   );

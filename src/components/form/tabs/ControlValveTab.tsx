@@ -29,6 +29,12 @@ import {
   getValveKvs,
   selectActuatorByParams,
   selectValveCode,
+  AUTO_VALVE_DELTA_P_BAR,
+  STEAM_VALVE_TYPE,
+  AUTO_ACTUATOR_CONTROL,
+  AUTO_ACTUATOR_VOLTAGE,
+  AUTO_ACTUATOR_SU_SD,
+  selectVfsValveByKv,
 } from '../../../core/calc/controlValveTabCalc';
 
 const REQUIRED_MSG = 'Обязательное поле';
@@ -62,6 +68,7 @@ export function ControlValveTab() {
   const tabModeRaw = useWatch({ control, name: 'controlValve.mode' });
   const tabMode = tabModeRaw ?? '';
   const modeEmpty = tabMode === '';
+  const isAuto = tabMode === 'auto';
   const isManual = tabMode === 'manual';
 
   const loadKwInput = useWatch({ control, name: 'system.loadKw' });
@@ -70,37 +77,44 @@ export function ControlValveTab() {
   const steamPressureInput = useWatch({ control, name: 'steamFlow.steamPressureBar' });
   const dpAssumedInput = useWatch({ control, name: 'controlValve.valveDeltaPAssumed' });
 
-  const valveType = useWatch({ control, name: 'controlValve.valveType' });
-  const valveDu = useWatch({ control, name: 'controlValve.valveDu' });
+  const valveTypeInput = useWatch({ control, name: 'controlValve.valveType' });
+  const valveDuInput = useWatch({ control, name: 'controlValve.valveDu' });
 
   const actuatorControlInput = useWatch({ control, name: 'controlValve.actuatorControl' });
   const actuatorVoltageInput = useWatch({ control, name: 'controlValve.actuatorVoltage' });
   const actuatorSuSdInput = useWatch({ control, name: 'controlValve.actuatorSuSd' });
 
-  const isVfs2r = valveType === 'VFS-2R';
+  // В авто — фиксированные значения (по ответам заказчика).
+  // В авто — фиксированные значения (по ответам заказчика).
+  const valveType = isAuto ? STEAM_VALVE_TYPE : (valveTypeInput ?? '');
+  const dp = isAuto ? AUTO_VALVE_DELTA_P_BAR : toNumberOrNull(dpAssumedInput);
+
+  const isVfs2r = valveType === STEAM_VALVE_TYPE;
 
   const loadKw = toNumberOrNull(loadKwInput);
   const enthalpySteam = toNumberOrNull(enthalpySteamInput);
   const enthalpyCondensate = toNumberOrNull(enthalpyCondensateInput);
   const steamPressureNum = toNumberOrNull(steamPressureInput);
-  const dpAssumedNum = toNumberOrNull(dpAssumedInput);
+  const dpNum = typeof dp === 'number' ? dp : toNumberOrNull(dp);
 
   const loadKwEmpty = loadKw === null;
   const steamPressureEmpty = steamPressureNum === null;
   const enthalpySteamEmpty = enthalpySteam === null;
   const enthalpyCondensateEmpty = enthalpyCondensate === null;
-  const dpEmpty = dpAssumedNum === null;
-  const duEmpty = isEmptyString(valveDu);
-  const typeEmpty = isEmptyString(valveType);
-  const controlEmpty = isEmptyString(actuatorControlInput);
-  const voltageEmpty = isEmptyString(actuatorVoltageInput);
-  const suSdEmpty = isEmptyString(actuatorSuSdInput);
+
+  // В авто «доп. параметры» не валидируем — значения фиксированы.
+  const dpEmpty = !isAuto && dpNum === null;
+  const duEmpty = !isAuto && isEmptyString(valveDuInput);
+  const typeEmpty = !isAuto && isEmptyString(valveTypeInput);
+  const controlEmpty = !isAuto && isEmptyString(actuatorControlInput);
+  const voltageEmpty = !isAuto && isEmptyString(actuatorVoltageInput);
+  const suSdEmpty = !isAuto && isEmptyString(actuatorSuSdInput);
 
   const loadKwNegative = loadKw !== null && loadKw < 0;
   const steamPressureNegative = steamPressureNum !== null && steamPressureNum < 0;
   const enthalpySteamNegative = enthalpySteam !== null && enthalpySteam < 0;
   const enthalpyCondensateNegative = enthalpyCondensate !== null && enthalpyCondensate < 0;
-  const dpNegative = dpAssumedNum !== null && dpAssumedNum < 0;
+  const dpNegative = !isAuto && dpNum !== null && dpNum < 0;
 
   const commonErrors =
     modeEmpty ||
@@ -150,13 +164,29 @@ export function ControlValveTab() {
       : 0;
 
   const p1 = canCalc ? steamPressureNum ?? 0 : 0;
-  const dp = canCalc ? dpAssumedNum ?? 0 : 0;
-  const p2 = Math.max(p1 - dp, 0);
-  const x = p1 > 0 ? dp / p1 : 0;
+  const dpValue = canCalc ? dpNum ?? 0 : 0;
+  const p2 = Math.max(p1 - dpValue, 0);
+  const x = p1 > 0 ? dpValue / p1 : 0;
 
-  const kvRequired = canCalc && steamFlow && p1 > 0 ? calcKv(steamFlow, p1, dp) : 0;
+  const kvRequired = canCalc && steamFlow && p1 > 0 ? calcKv(steamFlow, p1, dpValue) : 0;
 
-  const kvsActual = getValveKvs(valveType, valveDu ?? undefined);
+  // АВТО: подбор Kv и Ду по таблице VFS-2R
+  const autoValveResult = isAuto && kvRequired > 0
+    ? selectVfsValveByKv(kvRequired)
+    : null;
+
+  // Ручной: Kv по выбранному Ду
+  const manualKvsActual = !isAuto
+    ? getValveKvs(valveType, valveDuInput ?? undefined)
+    : 0;
+
+  // Финальные Kv и Ду (авто — из таблицы, ручной — из формы)
+  const kvsActual = isAuto
+    ? (autoValveResult?.kvs ?? 0)
+    : manualKvsActual;
+  const effectiveValveDu = isAuto
+    ? (autoValveResult?.dn ?? '')
+    : (valveDuInput ?? '');
 
   const actualDeltaP =
     canCalc && steamFlow && kvsActual && p1 > 0
@@ -165,64 +195,82 @@ export function ControlValveTab() {
 
   const valveOverloaded = Number.isNaN(actualDeltaP);
 
-  const vfsActuator = isVfs2r
+  // АВТО: привод всегда «импульсное / 220 / Без пружины» — без таблички
+  const autoActuator = isAuto
     ? selectActuatorByParams(
-        valveDu ?? undefined,
+        effectiveValveDu || undefined,
+        AUTO_ACTUATOR_VOLTAGE,
+        AUTO_ACTUATOR_CONTROL,
+        AUTO_ACTUATOR_SU_SD,
+      )
+    : null;
+
+  // Ручной: привод по введённым параметрам
+  const manualVfsActuator = isManual && isVfs2r
+    ? selectActuatorByParams(
+        valveDuInput ?? undefined,
         actuatorVoltageInput,
         actuatorControlInput,
         actuatorSuSdInput,
       )
     : null;
 
-  const otherValveCode = !isVfs2r
-    ? selectValveCode(valveType, valveDu ?? undefined)
+  const otherValveCode = isManual && !isVfs2r
+    ? selectValveCode(valveType, valveDuInput ?? undefined)
     : null;
 
-  const nothingFound = isVfs2r
-    ? vfsActuator === null
-    : otherValveCode === null;
+  const vfsActuator = isAuto ? autoActuator : manualVfsActuator;
 
-  const actuatorRowsByDu: ActuatorRow[] = valveDuOptions.map(({ value: du }) => {
-    if (isVfs2r) {
-      const act = selectActuatorByParams(
-        du,
-        actuatorVoltageInput,
-        actuatorControlInput,
-        actuatorSuSdInput,
-      );
-      return {
-        du,
-        name: act?.name ?? '—',
-        code: act?.code ?? '—',
-        controlType:
-          act?.controlType
-          ?? (actuatorControlInput === 'impulse' ? 'Импульсное'
-            : actuatorControlInput === 'analog' ? 'Аналоговое'
-            : '—'),
-        voltage:
-          act?.voltage != null
-            ? `${act.voltage}В`
-            : actuatorVoltageInput
-              ? `${actuatorVoltageInput}В`
-              : '—',
-        suSd:
-          act?.suSd
-          ?? (actuatorSuSdInput === 'no_spring' ? 'Без пружины'
-            : actuatorSuSdInput === 'spring' ? 'С пружиной'
-            : '—'),
-      };
-    }
+  const nothingFound = isAuto
+    ? autoValveResult === null || autoActuator === null
+    : isVfs2r
+      ? manualVfsActuator === null
+      : otherValveCode === null;
 
-    const codeSel = selectValveCode(valveType, du);
-    return {
-      du,
-      name: codeSel?.name ?? '—',
-      code: codeSel?.code ?? '—',
-      controlType: '—',
-      voltage: '—',
-      suSd: '—',
-    };
-  });
+  // Табличка — только в ручном (в авто сразу показываем результат)
+  const actuatorRowsByDu: ActuatorRow[] = isManual
+    ? valveDuOptions.map(({ value: du }) => {
+        if (isVfs2r) {
+          const act = selectActuatorByParams(
+            du,
+            actuatorVoltageInput,
+            actuatorControlInput,
+            actuatorSuSdInput,
+          );
+          return {
+            du,
+            name: act?.name ?? '—',
+            code: act?.code ?? '—',
+            controlType:
+              act?.controlType
+              ?? (actuatorControlInput === 'impulse' ? 'Импульсное'
+                : actuatorControlInput === 'analog' ? 'Аналоговое'
+                : '—'),
+            voltage:
+              act?.voltage != null
+                ? `${act.voltage}В`
+                : actuatorVoltageInput
+                  ? `${actuatorVoltageInput}В`
+                  : '—',
+            suSd:
+              act?.suSd
+              ?? (actuatorSuSdInput === 'no_spring' ? 'Без пружины'
+                : actuatorSuSdInput === 'spring' ? 'С пружиной'
+                : '—'),
+          };
+        }
+
+        const codeSel = selectValveCode(valveType, du);
+        return {
+          du,
+          name: codeSel?.name ?? '—',
+          code: codeSel?.code ?? '—',
+          controlType: '—',
+          voltage: '—',
+          suSd: '—',
+        };
+      })
+    : [];
 
   const controlTypeFromInput =
     actuatorControlInput === 'impulse' ? 'Импульсное'
@@ -234,7 +282,7 @@ export function ControlValveTab() {
     : actuatorSuSdInput === 'spring' ? 'С пружиной'
     : '';
 
-  // Сохранение результатов (вложенные пути results.controlValve.*).
+  // Сохранение результатов
   useEffect(() => {
     if (!canCalc) {
       setValue('results.controlValve.valveSteamFlowKgH', undefined);
@@ -258,11 +306,18 @@ export function ControlValveTab() {
 
     setValue('results.controlValve.valveSteamFlowKgH', steamFlow);
     setValue('results.controlValve.valveP1Bar', p1);
-    setValue('results.controlValve.valveDeltaPBar', dp);
+    setValue('results.controlValve.valveDeltaPBar', dpValue);
     setValue('results.controlValve.valveP2Bar', p2);
     setValue('results.controlValve.valveX', x);
-    setValue('results.controlValve.valveKvRequired', kvRequired);
-    setValue('results.controlValve.valveKvActual', kvsActual);
+    setValue('results.controlValve.valveKvRequired', kvRequired > 0 ? kvRequired : undefined);
+
+    // В авто: если не подобрали (0) — пишем undefined, чтобы collectMissing
+    // увидел пустое поле и вывел предупреждение.
+    setValue(
+      'results.controlValve.valveKvActual',
+      kvsActual > 0 ? kvsActual : undefined,
+    );
+
     setValue(
       'results.controlValve.valveActualDeltaP',
       Number.isNaN(actualDeltaP) ? undefined : actualDeltaP,
@@ -270,13 +325,13 @@ export function ControlValveTab() {
     setValue('results.controlValve.valveOverloaded', valveOverloaded);
 
     setValue('results.controlValve.valveType', valveType);
-    setValue('results.controlValve.valveDu', valveDu ?? undefined);
+    setValue('results.controlValve.valveDu', effectiveValveDu || undefined);
 
-    setValue('results.controlValve.actuatorName', vfsActuator?.name ?? otherValveCode?.name ?? '');
-    setValue('results.controlValve.actuatorCode', vfsActuator?.code ?? otherValveCode?.code ?? '');
+    setValue('results.controlValve.actuatorName', vfsActuator?.name ?? otherValveCode?.name ?? undefined);
+    setValue('results.controlValve.actuatorCode', vfsActuator?.code ?? otherValveCode?.code ?? undefined);
     setValue(
       'results.controlValve.actuatorControlType',
-      vfsActuator?.controlType ?? (controlTypeFromInput || ''),
+      vfsActuator?.controlType ?? (controlTypeFromInput || undefined),
     );
     setValue(
       'results.controlValve.actuatorVoltage',
@@ -285,12 +340,12 @@ export function ControlValveTab() {
     );
     setValue(
       'results.controlValve.actuatorSuSd',
-      vfsActuator?.suSd ?? (suSdFromInput || ''),
+      vfsActuator?.suSd ?? (suSdFromInput || undefined),
     );
   }, [
     canCalc,
-    steamFlow, p1, dp, p2, x, kvRequired, kvsActual, actualDeltaP, valveOverloaded,
-    valveType, valveDu, vfsActuator, otherValveCode,
+    steamFlow, p1, dpValue, p2, x, kvRequired, kvsActual, actualDeltaP, valveOverloaded,
+    valveType, effectiveValveDu, vfsActuator, otherValveCode,
     controlTypeFromInput, suSdFromInput, actuatorVoltageInput,
     setValue,
   ]);
@@ -354,7 +409,7 @@ export function ControlValveTab() {
         <SectionCard title="Данные по пару в первичном контуре">
           <TextControl
             name="steamFlow.steamPressureBar"
-            label="Давление пара (до РК), Бар (и)"
+            label="Давление пара, Бар (и)"
             control={control}
             type="number"
             error={steamPressureEmpty || steamPressureNegative}
@@ -381,6 +436,8 @@ export function ControlValveTab() {
         </SectionCard>
       </GlobalDataWrapper>
 
+      {/* Доп. параметры — только в ручном. В авто фиксированы:
+          ΔP = 0.2, тип = VFS-2R, привод = импульсное/220/Без пружины. */}
       {isManual && (
         <>
           <SectionCard title="Дополнительные параметры РК">
@@ -446,8 +503,8 @@ export function ControlValveTab() {
                 <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
 
                 <ResultRow label="Расход пара" value={steamFlow.toFixed(6)} unit="кг/ч" latexFormulaWithNumbers={flowFormula} />
-                <ResultRow label="Давление после клапана" value={p2.toFixed(6)} unit="бар" latexFormulaWithNumbers={`P_2 = ${p1} - ${dp} = ${p2.toFixed(6)}`} />
-                <ResultRow label="Коэффициент x (ΔP / P1)" value={x.toFixed(6)} unit="" latexFormulaWithNumbers={`x = \\frac{${dp}}{${p1}} = ${x.toFixed(6)}`} />
+                <ResultRow label="Давление после клапана" value={p2.toFixed(6)} unit="бар" latexFormulaWithNumbers={`P_2 = ${p1} - ${dpValue} = ${p2.toFixed(6)}`} />
+                <ResultRow label="Коэффициент x (ΔP / P1)" value={x.toFixed(6)} unit="" latexFormulaWithNumbers={`x = \\frac{${dpValue}}{${p1}} = ${x.toFixed(6)}`} />
                 <ResultRow label="Расчетная пропускная способность Kv" value={kvRequired.toFixed(6)} unit="м³/ч" latexFormulaWithNumbers={kvFormula} />
 
                 {kvsActual >= 0 && (
@@ -508,7 +565,7 @@ export function ControlValveTab() {
                       </TableHead>
                       <TableBody>
                         {actuatorRowsByDu.map((row) => {
-                          const isSelected = !duEmpty && valveDu === row.du;
+                          const isSelected = !duEmpty && valveDuInput === row.du;
                           const duNum = Number.parseFloat(row.du);
                           return (
                             <TableRow
@@ -554,10 +611,89 @@ export function ControlValveTab() {
         </>
       )}
 
-      {!isManual && !modeEmpty && (
+      {/* АВТО: результаты без таблички и селектов */}
+      {isAuto && canCalc && (
+        <>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
+
+            {/* Фиксированные параметры авторежима */}
+            <ResultRow
+              label="Перепад на клапане"
+              value={String(AUTO_VALVE_DELTA_P_BAR)}
+              unit="бар"
+            />
+            <ResultRow
+              label="Тип РК"
+              value={STEAM_VALVE_TYPE}
+              unit=""
+            />
+
+            <ResultRow label="Расход пара" value={steamFlow.toFixed(6)} unit="кг/ч" latexFormulaWithNumbers={flowFormula} />
+            <ResultRow label="Давление после клапана" value={p2.toFixed(6)} unit="бар" latexFormulaWithNumbers={`P_2 = ${p1} - ${dpValue} = ${p2.toFixed(6)}`} />
+            <ResultRow label="Коэффициент x (ΔP / P1)" value={x.toFixed(6)} unit="" latexFormulaWithNumbers={`x = \\frac{${dpValue}}{${p1}} = ${x.toFixed(6)}`} />
+            <ResultRow label="Расчетная пропускная способность Kv" value={kvRequired.toFixed(6)} unit="м³/ч" latexFormulaWithNumbers={kvFormula} />
+
+            {autoValveResult === null ? (
+              <FormHelperText error sx={helperSx}>
+                Не удалось подобрать РК VFS-2R: расчётный Kv = {kvRequired.toFixed(6)} м³/ч
+                превышает Kv всех стандартных Ду в каталоге VFS-2R.
+              </FormHelperText>
+            ) : (
+              <>
+                <ResultRow
+                  label={`Kv РК VFS-2R (наименьший стандартный ≥ ${kvRequired.toFixed(6)})`}
+                  value={autoValveResult.kvs.toString()}
+                  unit="м³/ч"
+                  highlightError={valveOverloaded}
+                />
+                <ResultRow
+                  label="Ду РК VFS-2R (по найденному Kv)"
+                  value={autoValveResult.dn}
+                  unit="мм"
+                />
+
+                {valveOverloaded ? (
+                  <FormHelperText error sx={helperSx}>
+                    Расход пара ({steamFlow.toFixed(6)} кг/ч) превышает пропускную способность
+                    выбранного клапана (Kvs = {kvsActual}). Перепад на РК рассчитать нельзя —
+                    выберите клапан с бо́льшим Ду.
+                  </FormHelperText>
+                ) : (
+                  <ResultRow
+                    label="Перепад давления на РК (поверочный)"
+                    value={actualDeltaP.toFixed(6)}
+                    unit="бар"
+                    latexFormulaWithNumbers={dpFormula}
+                  />
+                )}
+
+                {autoActuator === null ? (
+                  <FormHelperText error sx={helperSx}>
+                    Для Ду {autoValveResult.dn} мм не найден электропривод VFS-2R с параметрами
+                    «импульсное / 220В / Без пружины». Проверьте каталог.
+                  </FormHelperText>
+                ) : (
+                  <Box sx={{ mt: 2, p: 2, bgcolor: '#f5f5f5', borderRadius: 1 }}>
+                    <Typography variant="subtitle2" gutterBottom>Электропривод</Typography>
+                    <Typography variant="body2">Наименование: {autoActuator.name}</Typography>
+                    <Typography variant="body2">Код: {autoActuator.code}</Typography>
+                    <Typography variant="body2">Тип управления: {autoActuator.controlType}</Typography>
+                    <Typography variant="body2">Напряжение: {autoActuator.voltage}В</Typography>
+                    <Typography variant="body2">SU|SD: {autoActuator.suSd}</Typography>
+                  </Box>
+                )}
+              </>
+            )}
+          </Box>
+        </>
+      )}
+
+      {!isManual && !isAuto && !modeEmpty && (
         <Box sx={{ mt: 4, p: 4, textAlign: 'center', bgcolor: '#fafafa', borderRadius: 2, border: '1px dashed #ccc' }}>
           <Typography color="text.secondary">
-            В автоматическом режиме параметры РК подбираются автоматически на основе глобальных данных.
+            Выберите режим подбора.
           </Typography>
         </Box>
       )}

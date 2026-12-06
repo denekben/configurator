@@ -6,7 +6,6 @@ import { Box, Typography, Divider } from '@mui/material';
 import { SectionCard } from '../../controls/SectionCard';
 import { TextControl } from '../../controls/TextControl';
 import { SelectControl } from '../../controls/SelectControl';
-import { RadioControl } from '../../controls/RadioControl';
 import { GlobalDataWrapper } from '../GlobalDataWrapper';
 import { ResultRow } from '../ResultRow';
 import type { InputData } from '../../../core/types';
@@ -18,7 +17,6 @@ import {
 
 const REQUIRED_MSG = 'Обязательное поле';
 const NEGATIVE_MSG = 'Значение не может быть отрицательным';
-const MODE_REQUIRED_MSG = 'Выберите режим подбора';
 
 function toNumberOrNull(v: unknown): number | null {
   if (v === undefined || v === null || v === '') return null;
@@ -32,11 +30,6 @@ function isEmptyString(v: unknown): boolean {
 
 export function PumpsTab() {
   const { control, setValue } = useFormContext<InputData>();
-
-  const rawMode = useWatch({ control, name: 'pumps.mode' });
-  const tabMode = rawMode ?? '';
-  const modeEmpty = tabMode === '';
-  const isManual = tabMode === 'manual';
 
   const loadKwInput = useWatch({ control, name: 'system.loadKw' });
   const supplyTempCInput = useWatch({ control, name: 'system.supplyTempC' });
@@ -75,21 +68,16 @@ export function PumpsTab() {
   const reserveMNegative = reserveM !== null && reserveM < 0;
   const extraLossMNegative = extraLossM !== null && extraLossM < 0;
 
-  const commonErrors =
-    modeEmpty ||
+  const hasInputErrors =
     loadKwEmpty || loadKwNegative ||
     supplyTempCEmpty || supplyTempCNegative ||
     returnTempCEmpty || returnTempCNegative ||
-    hydraulicLossMEmpty || hydraulicLossMNegative;
+    hydraulicLossMEmpty || hydraulicLossMNegative ||
+    pumpCountEmpty ||
+    hxLossMEmpty || hxLossMNegative ||
+    reserveMEmpty || reserveMNegative ||
+    extraLossMEmpty || extraLossMNegative;
 
-  const manualErrors =
-    isManual &&
-    (pumpCountEmpty ||
-      hxLossMEmpty || hxLossMNegative ||
-      reserveMEmpty || reserveMNegative ||
-      extraLossMEmpty || extraLossMNegative);
-
-  const hasInputErrors = commonErrors || manualErrors;
   const canCalc = !hasInputErrors;
 
   const secondaryFlow =
@@ -135,22 +123,6 @@ export function PumpsTab() {
 
   return (
     <Box>
-      <Box sx={{ mb: 3, p: 2, bgcolor: '#f0f4ff', borderRadius: 1 }}>
-        <RadioControl
-          name="pumps.mode"
-          label="Режим подбора"
-          control={control}
-          options={[
-            { value: 'auto', label: 'Автоматический' },
-            { value: 'manual', label: 'Ручной' },
-          ]}
-          error={modeEmpty}
-          helperText={modeEmpty ? MODE_REQUIRED_MSG : undefined}
-        />
-      </Box>
-
-      <Divider sx={{ mb: 3 }} />
-
       <GlobalDataWrapper>
         <SectionCard title="Данные по системам">
           <TextControl
@@ -188,77 +160,65 @@ export function PumpsTab() {
         </SectionCard>
       </GlobalDataWrapper>
 
-      {isManual && (
+      <SectionCard title="Дополнительные параметры Циркуляционных насосов">
+        <SelectControl
+          name="pumps.pumpCount"
+          label="Кол-во одновременно работающих насосов"
+          control={control}
+          options={[
+            { value: '1', label: '1' },
+            { value: '2', label: '2' },
+            { value: '3', label: '3' },
+          ]}
+          error={pumpCountEmpty}
+          helperText={pumpCountEmpty ? REQUIRED_MSG : undefined}
+        />
+        <TextControl
+          name="pumps.hxLossM"
+          label="Потери в ПТО, м.вод.ст."
+          control={control}
+          type="number"
+          error={hxLossMEmpty || hxLossMNegative}
+          helperText={buildHelper(hxLossMEmpty, hxLossMNegative)}
+        />
+        <TextControl
+          name="pumps.reserveM"
+          label="Запас по напору, м.вод.ст."
+          control={control}
+          type="number"
+          error={reserveMEmpty || reserveMNegative}
+          helperText={buildHelper(reserveMEmpty, reserveMNegative)}
+        />
+        <TextControl
+          name="pumps.extraLossM"
+          label="Доп. потери (Балансир, грязевик и т.п…), м.вод.ст."
+          control={control}
+          type="number"
+          error={extraLossMEmpty || extraLossMNegative}
+          helperText={buildHelper(extraLossMEmpty, extraLossMNegative)}
+        />
+      </SectionCard>
+
+      {canCalc && (
         <>
-          <SectionCard title="Дополнительные параметры Циркуляционных насосов">
-            <SelectControl
-              name="pumps.pumpCount"
-              label="Кол-во одновременно работающих насосов"
-              control={control}
-              options={[
-                { value: '1', label: '1' },
-                { value: '2', label: '2' },
-                { value: '3', label: '3' },
-              ]}
-              error={pumpCountEmpty}
-              helperText={pumpCountEmpty ? REQUIRED_MSG : undefined}
-            />
-            <TextControl
-              name="pumps.hxLossM"
-              label="Потери в ПТО, м.вод.ст."
-              control={control}
-              type="number"
-              error={hxLossMEmpty || hxLossMNegative}
-              helperText={buildHelper(hxLossMEmpty, hxLossMNegative)}
-            />
-            <TextControl
-              name="pumps.reserveM"
-              label="Запас по напору, м.вод.ст."
-              control={control}
-              type="number"
-              error={reserveMEmpty || reserveMNegative}
-              helperText={buildHelper(reserveMEmpty, reserveMNegative)}
-            />
-            <TextControl
-              name="pumps.extraLossM"
-              label="Доп. потери (Балансир, грязевик и т.п…), м.вод.ст."
-              control={control}
-              type="number"
-              error={extraLossMEmpty || extraLossMNegative}
-              helperText={buildHelper(extraLossMEmpty, extraLossMNegative)}
-            />
-          </SectionCard>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
 
-          {canCalc && (
-            <>
-              <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
-              <Box>
-                <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
-
-                <ResultRow
-                  label="Расход насоса"
-                  value={pumpFlow.toFixed(6)}
-                  unit="м³/ч"
-                  latexFormulaWithNumbers={pumpFlowFormula}
-                />
-                <ResultRow
-                  label="Напор насоса"
-                  value={pumpHead.toFixed(6)}
-                  unit="м.вод.ст."
-                  latexFormulaWithNumbers={pumpHeadFormula}
-                />
-              </Box>
-            </>
-          )}
+            <ResultRow
+              label="Расход насоса"
+              value={pumpFlow.toFixed(6)}
+              unit="м³/ч"
+              latexFormulaWithNumbers={pumpFlowFormula}
+            />
+            <ResultRow
+              label="Напор насоса"
+              value={pumpHead.toFixed(6)}
+              unit="м.вод.ст."
+              latexFormulaWithNumbers={pumpHeadFormula}
+            />
+          </Box>
         </>
-      )}
-
-      {!isManual && !modeEmpty && (
-        <Box sx={{ mt: 4, p: 4, textAlign: 'center', bgcolor: '#fafafa', borderRadius: 2, border: '1px dashed #ccc' }}>
-          <Typography color="text.secondary">
-            В автоматическом режиме параметры насосов подбираются автоматически.
-          </Typography>
-        </Box>
       )}
     </Box>
   );

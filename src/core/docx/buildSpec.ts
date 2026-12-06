@@ -64,6 +64,7 @@ const ADDITIONAL = additionalCatalogJson as unknown as {
     Тип: string | null;
     'SU|SD': string | null;
     КОД: string | null;
+    Цена: number | null;
   }>;
 };
 // === Вторичка ===
@@ -518,7 +519,7 @@ function controlValve(input: InputData): SpecData {
 }
 
 // ============================================================
-// 13. Электропривод AMV-1800R , 220V, импульсное управление
+// 13. Электропривод AMV-1800R, 220V, импульсное управление
 // ============================================================
 function actuator(input: InputData): SpecData {
   const name = input.results.controlValve?.actuatorName;
@@ -536,16 +537,27 @@ function actuator(input: InputData): SpecData {
   if (voltage != null && voltage !== '') parts.push(`${voltage}V`);
   if (controlRu) parts.push(`${controlRu} управление`);
 
+  // Код привода из результатов расчёта
+  const actuatorCode = input.results.controlValve?.actuatorCode;
+  const code = actuatorCode ? String(actuatorCode) : undefined;
+
+  // Поиск цены в «Компоненты ДОП» → «Привод для РК» по КОД
+  let price: number | undefined;
+  if (code) {
+    const row = ADDITIONAL['Привод для РК']?.find((r) => r.КОД === code);
+    if (row && typeof row.Цена === 'number') {
+      price = row.Цена;
+    }
+  }
+
   return {
     actuator: {
       name: parts.join(', '),
       qty: 1,
-      price: 52,
-      code: input.results.controlValve?.actuatorCode
-        ? String(input.results.controlValve.actuatorCode)
-        : undefined,
+      price,
+      code,
       vendor: 'РИДАН',
-      type: name
+      type: name,
     },
   };
 }
@@ -734,16 +746,23 @@ function condensateFilter(input: InputData): SpecData {
 // ============================================================
 function condensateTrap(input: InputData): SpecData {
   const dn = input.results.trap?.trapDu;
+
   if (dn == null) return {};
 
   const p = input.steamFlow.steamPressureBar;
   if (p == null) return {};
 
   const dp: 4.5 | 10 | 14 = p <= 4.5 ? 4.5 : p <= 10 ? 10 : 14;
+  const isException = dn === 25 && dp === 10;
 
-  const row = VALVES.steam_traps.rows.find(
-    (r) => r.type === 'A 12HC' && r.dn === dn && r.dp === dp,
-  );
+  const row = isException
+    ? VALVES.steam_traps.rows.find(
+        (r) => r.type === 'A 11HC' && r.dn === 25 && r.dp === 10,
+      )
+    : VALVES.steam_traps.rows.find(
+        (r) => r.type === 'A 12HC' && r.dn === dn && r.dp === dp,
+      );
+
   if (!row) return {};
 
   const qty = input.scheme.primary.trapReserve === 'none' ? 1 : 2;
@@ -891,7 +910,6 @@ function secondaryManometer(input: InputData): SpecData {
     pumpReserve === 'none' ? 2
     : pumpReserve === '2x100' ? 4
     : 6;
-
   return {
     secondaryManometer: {
       name: `Манометр ${row['Наименование']}`,
@@ -904,7 +922,7 @@ function secondaryManometer(input: InputData): SpecData {
 }
 
 // ============================================================
-// 27. Термометр биметаллический O80мм 0..120С, L=150 мм. кл. точн. 1.5. IP54*
+// 27. Термометр биметаллический O80мм ... L=... 
 // ============================================================
 function secondaryThermometer(input: InputData): SpecData {
   const hxReserve = input.scheme.secondary.hxReserve;
@@ -913,12 +931,37 @@ function secondaryThermometer(input: InputData): SpecData {
     : hxReserve === '2x100' ? 5
     : 2;
 
+  // F71: =ЕСЛИ('Исходные данные'!D14 < 120; 120; 160)
+  const supplyTempC = input.system.supplyTempC;
+  if (supplyTempC == null) return {};
+  const range: 120 | 160 = supplyTempC < 120 ? 120 : 160;
+
+  // C71: =ЕСЛИ(E59 < 65; 64; ЕСЛИ(E59 > 250; 150; 100))
+  const duRaw = input.secondaryCircuit.secondaryStandardDu;
+  if (duRaw == null) return {};          // ← добавить проверку
+  const du = typeof duRaw === 'number' ? duRaw : Number(duRaw);
+  if (!Number.isFinite(du)) return {};
+
+  let l: 64 | 100 | 150;
+  if (du < 65) l = 64;
+  else if (du > 250) l = 150;
+  else l = 100;
+
+  const thermometers = ADDITIONAL.Термометры ?? [];
+
+  // Фильтр по диапазону (аналог K4:S6 / K7:S9), затем поиск по L
+  const row = thermometers.find(
+    (t) => t.Диапазон === range && t.L === l,
+  );
+  if (!row) return {};
+
   return {
     secondaryThermometer: {
-      name: 'Термометр биметаллический O80мм 0..120С, L=150 мм. кл. точн. 1.5. IP54*',
+      name: row.Наименование,
       qty,
-      price: undefined,
-      code: undefined,
+      price:
+        typeof row.Цена === 'number' ? row.Цена : undefined,
+      code: row.КОД ?? undefined,
     },
   };
 }
@@ -1032,7 +1075,7 @@ function secondaryPressSensor(input: InputData): SpecData {
   if (!Number.isFinite(dpNum)) return {};
 
   // U4 → [0], U5 → [1], U6 → [2]
-  const idx = dpNum <= 10 ? 0 : dpNum <= 16 ? 1 : 2;
+  const idx = dpNum <= 10 ? 0 : dpNum === 16 ? 1 : 2;
 
   const list = ADDITIONAL['Датчики давления'];
   const row = list?.[idx];
@@ -1116,18 +1159,18 @@ function secondaryCheckValve(input: InputData): SpecData {
 function secondaryDrain(input: InputData): SpecData {
   const type = 'BVR-R';
 
-  const du =
-    input.results.secondaryCircuit?.secondaryStandardDuMm
-    ?? (input.secondaryCircuit.secondaryStandardDu
-      ? Number(input.secondaryCircuit.secondaryStandardDu)
-      : null);
-  if (du == null) return {};
+  // Единственное Ду: =ЕСЛИ('Расчёт основных компонентов'!I55>25; 25;15)
+  const duRaw = input.secondaryCircuit.secondaryStandardDu;
+  if (duRaw == null || duRaw === '') return {};
 
+  const duNum = typeof duRaw === 'number' ? duRaw : Number(duRaw);
+  if (!Number.isFinite(duNum)) return {};
 
+  const du = duNum > 25 ? 25 : 15;
+
+  // Строку ищем по тому же Ду, что идёт в имя
   const row = findSecondaryByDu(SECONDARY['Шаровые краны']?.['BVR-R'], du);
   if (!row) return {};
-
-  const duForName = du > 25 ? 25 : 15;
 
   const pn = row.Ру ?? '';
   const tmax = row.Tmax ?? '';
@@ -1146,7 +1189,7 @@ function secondaryDrain(input: InputData): SpecData {
 
   return {
     secondaryDrain: {
-      name: `Спускник ${row.Наименование} Ду/${duForName}/Ру${pn}/Tmax${tmax} ${material} ${conn}`,
+      name: `Спускник ${row.Наименование} Ду/${du}/Ру${pn}/Tmax${tmax} ${material} ${conn}`,
       qty: b28 + b43 + 1,
       price:
         row.Цена != null && typeof row.Цена === 'number'
@@ -1305,38 +1348,12 @@ function secondaryBallValve2(input: InputData): SpecData {
   const valveName = input.makeupArmature.valveName;
   if (!valveName) return {};
 
-  // C62: Ду подпитки
+  // C62: Ду подпитки — единственный источник Ду
   const duMakeupRaw = input.makeUp.makeupStandardDu;
-  const duMakeup =
-    duMakeupRaw != null && duMakeupRaw !== '' ? Number(duMakeupRaw) : null;
+  if (duMakeupRaw == null || duMakeupRaw === '') return {};
 
-  // C60: Ду вторички
-  const duSecondaryRaw =
-    input.results.secondaryCircuit?.secondaryStandardDuMm
-    ?? (input.secondaryCircuit.secondaryStandardDu
-      ? Number(input.secondaryCircuit.secondaryStandardDu)
-      : null);
-
-  // C13: Ду регулирующего клапана
-  const duValveRaw = input.controlValve.valveDu;
-  const duValve =
-    duValveRaw != null && duValveRaw !== '' ? Number(duValveRaw) : null;
-
-  // Какой Ду использовать для конкретного типа
-  const jsonKey = valveNameToJsonKey(valveName);
-
-  let du: number | null;
-  switch (jsonKey) {
-    case 'RJIP Premium FF (Редуктор) 25 бар':
-      du = duSecondaryRaw;
-      break;
-    case 'RJIP Premium FF (Редуктор) 16 бар':
-      du = duValve;
-      break;
-    default:
-      du = duMakeup;
-  }
-  if (du == null || !Number.isFinite(du)) return {};
+  const du = typeof duMakeupRaw === 'number' ? duMakeupRaw : Number(duMakeupRaw);
+  if (!Number.isFinite(du)) return {};
 
   // Таблица по типу
   const table = getSecondaryValveTable(valveName);
@@ -1347,6 +1364,7 @@ function secondaryBallValve2(input: InputData): SpecData {
   if (!row) return {};
 
   // A62: префикс
+  const jsonKey = valveNameToJsonKey(valveName);
   const prefix = jsonKey === 'РИДАН-ЗДМ' ? 'Дисковый затвор' : 'Шаровой кран';
 
   return {
@@ -1405,26 +1423,27 @@ function secondaryCheckValve2(input: InputData): SpecData {
 // 38. Соленоидный клапан EV220WR Ду/15/Ру16/Tmax130 латунь р/р
 // ============================================================
 function solenoidValve(input: InputData): SpecData {
-  const duRaw = input.secondaryCircuit.secondaryStandardDu;;
-  const du = duRaw != null && duRaw !== '' ? Number(duRaw) : null;
-  if (du == null || !Number.isFinite(du)) return {};
+  // Единственное Ду: =ЕСЛИ('Расчёт основных компонентов'!I72<=50; I72; 50)
+  const duRaw = input.makeUp.makeupStandardDu;
+  if (duRaw == null || duRaw === '') return {};
 
-  // Поиск в таблице «Соленоидные клапаны»
+  const duNum = typeof duRaw === 'number' ? duRaw : Number(duRaw);
+  if (!Number.isFinite(duNum)) return {};
+
+  const du = duNum <= 50 ? duNum : 50;
+
+  // Поиск в таблице «Соленоидные клапаны» — по тому же Ду, что и в имени
   const row = ADDITIONAL['Соленоидные клапаны']?.find((r) => r.Ду === du);
   if (!row) return {};
-
-  const duForNameRaw = input.makeUp.makeupStandardDu;
-  const duForNameNum =
-    duForNameRaw != null && duForNameRaw !== '' ? Number(duForNameRaw) : null;
-  const duForName = duForNameNum != null ? (duForNameNum <= 50 ? duForNameNum : 50) : null;
 
   const pn = row.Ру ?? '';
   const tmax = row.Tmax ?? '';
   const material = row.Материал ?? '';
   const conn = row.Присоед ?? '';
+
   return {
     solenoidValve: {
-      name: `Соленоидный клапан ${row.Наименование} Ду/${duForName}/Ру${pn}/Tmax${tmax} ${material} ${conn}`,
+      name: `Соленоидный клапан ${row.Наименование} Ду/${du}/Ру${pn}/Tmax${tmax} ${material} ${conn}`,
       qty: 1,
       price: row.Цена ?? undefined,
       code: row.КОД ? String(row.КОД) : undefined,
@@ -1472,11 +1491,16 @@ function pressostat(input: InputData): SpecData {
 // 40. Спускник BVR-R Ду/15/Ру40/Tmax120 латунь р/р
 // ============================================================
 function makeupDrain(input: InputData): SpecData {
-  const duRaw = input.secondaryCircuit.secondaryStandardDu;;
-  const du = duRaw != null && duRaw !== '' ? Number(duRaw) : null;
-  if (du == null || !Number.isFinite(du)) return {};
+  // Единственное Ду: =ЕСЛИ('Расчёт основных компонентов'!I72>25; 25;15)
+  const duRaw = input.makeUp.makeupStandardDu;
+  if (duRaw == null || duRaw === '') return {};
 
-  // Таблица BVR-R
+  const duNum = typeof duRaw === 'number' ? duRaw : Number(duRaw);
+  if (!Number.isFinite(duNum)) return {};
+
+  const du = duNum > 25 ? 25 : 15;
+
+  // Таблица BVR-R — ищем по тому же Ду, что идёт в имя
   const row = findSecondaryByDu(SECONDARY['Шаровые краны']?.['BVR-R'], du);
   if (!row) return {};
 
@@ -1485,17 +1509,9 @@ function makeupDrain(input: InputData): SpecData {
   const material = row.Материал ?? '';
   const conn = row.Присоед ?? '';
 
-  const duForNameRaw = input.makeUp.makeupStandardDu;
-  const duForNameNum =
-    duForNameRaw != null && duForNameRaw !== '' ? Number(duForNameRaw) : null;
-  const duForName =
-    duForNameNum != null && Number.isFinite(duForNameNum)
-      ? (duForNameNum > 25 ? 25 : 15)
-      : null;
-
   return {
     makeupDrain: {
-      name: `Спускник ${row.Наименование} Ду/${duForName}/Ру${pn}/Tmax${tmax} ${material} ${conn}`,
+      name: `Спускник ${row.Наименование} Ду/${du}/Ру${pn}/Tmax${tmax} ${material} ${conn}`,
       qty: 1,
       price:
         row.Цена != null && typeof row.Цена === 'number'
@@ -1514,14 +1530,18 @@ function uzk(input: InputData): SpecData {
   const dn = input.results.steamPipe?.standardDiameterMm;
   if (dn == null) return {};
 
-  const price = dn <= 80 ? 2941.18 : dn >= 200 ? 8823.53 : 5882.35;
+  const isSmall = dn <= 80;
+  const isBig = dn >= 200;
+
+  const code = isSmall ? 'UZK_SMALL' : isBig ? 'UZK_BIG' : 'UZK_MEDIUM';
+  const price = isSmall ? 2941.18 : isBig ? 8823.53 : 5882.35;
 
   return {
     uzk: {
       name: 'Контроль сварных соединений согласно РД 153-34.1-003-1',
       qty: 1,
-      price: price,
-      code: 'tstpipe',
+      price,
+      code,
     },
   };
 }
@@ -1548,7 +1568,7 @@ function pipeTs(_input: InputData): SpecData {
 function pipeSosv(_input: InputData): SpecData {
   return {
     pipeSosv: {
-      name: 'Трубопровод СО/СВ стандарт из оцинкованной стали СТ20 (ГОСТ10704-91, ГОСТ3262-75)',
+      name: 'Трубопровод СО/СВ стандарт из чёрной стали СТ20 (ГОСТ10704-91, ГОСТ3262-75)',
       qty: 1,
       price: undefined,
       code: undefined,

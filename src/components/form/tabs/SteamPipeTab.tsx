@@ -86,18 +86,24 @@ export function SteamPipeTab() {
   const speedIsValid = speedEmpty || speedNegative ? false : isSpeedInRange(speedNum!);
   const speedHasRangeError = !speedEmpty && !speedNegative && !speedIsValid;
 
+  // Ошибки скорости учитываем ТОЛЬКО в ручном режиме:
+  // в авто steamSpeedMs не вводится, поэтому его пустота — не ошибка.
+  const speedErrors = isManual && (speedEmpty || speedNegative || speedHasRangeError);
+
   const hasInputErrors =
     modeEmpty ||
     loadKwEmpty || loadKwNegative ||
     enthalpySteamEmpty || enthalpySteamNegative ||
     enthalpyCondensateEmpty || enthalpyCondensateNegative ||
     specificVolumeEmpty || specificVolumeNegative ||
-    speedEmpty || speedNegative || speedHasRangeError;
+    speedErrors;
 
   const manualDuMissing = isManual && selectedStandardDuNum === null;
 
   const canCalc = !hasInputErrors;
-  const effectiveSpeedMs = speedNum ?? AUTO_STEAM_SPEED_MS_DEFAULT;
+  const effectiveSpeedMs: number = isManual
+    ? (speedNum ?? AUTO_STEAM_SPEED_MS_DEFAULT)
+    : AUTO_STEAM_SPEED_MS_DEFAULT;
 
   const flow = canCalc && loadKw && enthalpySteam && enthalpyCondensate
     ? calcSteamFlow(loadKw, enthalpySteam, enthalpyCondensate)
@@ -111,6 +117,7 @@ export function SteamPipeTab() {
 
   const duOutOfRange = estimatedDu > MAX_STANDARD_DU_MM;
 
+  // В авто: наибольший стандартный Ду <= ориентировочного (0 при > 300)
   const autoStandardDu = (isAuto && estimatedDu > 0) ? selectStandardDu(estimatedDu) : 0;
   const effectiveStandardDu = isAuto
     ? autoStandardDu
@@ -123,6 +130,8 @@ export function SteamPipeTab() {
     ? calcActualSteamSpeed(flow, standardArea, specificVolume)
     : 0;
 
+  // При переходе в ручной — сбрасываем авто-выбранный Ду, чтобы пользователь
+  // не видел «чужое» значение в селекте.
   useEffect(() => {
     if (isManual) {
       const current = toNumberOrNull(selectedStandardDu);
@@ -132,6 +141,19 @@ export function SteamPipeTab() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabMode]);
+
+  // // При переходе в авто — очищаем ручную скорость, чтобы авторежим
+  // // гарантированно считал с AUTO_STEAM_SPEED_MS_DEFAULT (20 м/с), а не
+  // // со старого значения, введённого в ручном режиме.
+  // useEffect(() => {
+  //   if (isAuto) {
+  //     const current = toNumberOrNull(speedMsInput);
+  //     if (current !== null) {
+  //       setValue('steamPipe.steamSpeedMs', undefined);
+  //     }
+  //   }
+  //   // eslint-disable-next-line react-hooks/exhaustive-deps
+  // }, [tabMode]);
 
   useEffect(() => {
     if (!canCalc) {
@@ -152,7 +174,12 @@ export function SteamPipeTab() {
     setValue('results.steamPipe.estimatedPipeAreaM2', area);
     setValue('results.steamPipe.estimatedDiameterMm', estimatedDu);
     if (isAuto) {
-      setValue('results.steamPipe.standardDiameterMm', effectiveStandardDu);
+      // Не записываем 0 в standardDiameterMm — это «нет подбора» (> 300).
+      // Иначе buildLod/buildSpec получат dn=0 и findRowByDn(0) ничего не найдёт.
+      setValue(
+        'results.steamPipe.standardDiameterMm',
+        effectiveStandardDu > 0 ? effectiveStandardDu : undefined,
+      );
     }
     setValue('results.steamPipe.pipeCrossSectionAreaM2', standardArea);
     setValue('results.steamPipe.actualSpeedMs', actualSpeed);
@@ -261,22 +288,26 @@ export function SteamPipeTab() {
         </SectionCard>
       </GlobalDataWrapper>
 
-      <SectionCard title="Дополнительные параметры Паропровода">
-        <TextControl
-          name="steamPipe.steamSpeedMs"
-          label={`Предварительная скорость пара, м/с (допустимо ${STEAM_SPEED_MIN_MS}–${STEAM_SPEED_MAX_MS})`}
-          control={control}
-          type="number"
-          error={speedEmpty || speedNegative || speedHasRangeError}
-          helperText={buildHelper(
-            speedEmpty,
-            speedNegative,
-            speedHasRangeError
-              ? `Вне диапазона ${STEAM_SPEED_MIN_MS}–${STEAM_SPEED_MAX_MS} м/с (сейчас ${(speedNum ?? 0).toFixed(6)}).`
-              : undefined,
-          )}
-        />
-      </SectionCard>
+      {/* Блок «Дополнительные параметры» — только в ручном режиме.
+          В авторежиме скорость фиксирована (AUTO_STEAM_SPEED_MS_DEFAULT = 20). */}
+      {isManual && (
+        <SectionCard title="Дополнительные параметры Паропровода">
+          <TextControl
+            name="steamPipe.steamSpeedMs"
+            label={`Предварительная скорость пара, м/с (допустимо ${STEAM_SPEED_MIN_MS}–${STEAM_SPEED_MAX_MS})`}
+            control={control}
+            type="number"
+            error={speedEmpty || speedNegative || speedHasRangeError}
+            helperText={buildHelper(
+              speedEmpty,
+              speedNegative,
+              speedHasRangeError
+                ? `Вне диапазона ${STEAM_SPEED_MIN_MS}–${STEAM_SPEED_MAX_MS} м/с (сейчас ${(speedNum ?? 0).toFixed(6)}).`
+                : undefined,
+            )}
+          />
+        </SectionCard>
+      )}
 
       {canCalc && (
         <>
@@ -292,6 +323,14 @@ export function SteamPipeTab() {
               unit="кг/ч"
               latexFormulaWithNumbers={flowFormula}
             />
+
+            {/* Предварительная скорость — видна и в авто (20 м/с), и в ручном */}
+            <ResultRow
+              label="Предварительная скорость пара"
+              value={effectiveSpeedMs.toFixed(6)}
+              unit="м/с"
+            />
+
             <ResultRow
               label="Ориентировочная площадь"
               value={area.toFixed(6)}
@@ -334,7 +373,7 @@ export function SteamPipeTab() {
               <>
                 {isAuto && (
                   <ResultRow
-                    label={`Стандартный Ду (авто, ближайший к ${estimatedDu.toFixed(6)} мм)`}
+                    label={`Стандартный Ду (наибольший стандартный ≤ Ориентировочный Ду)`}
                     value={String(effectiveStandardDu)}
                     unit="мм"
                   />

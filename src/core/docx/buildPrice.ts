@@ -241,6 +241,12 @@ function buildWaterComponent(spec: SpecData): PriceBreakdown {
     const lineTotal = price * qty;
     detail[key] = lineTotal;
     sum += lineTotal;
+    console.log(
+      'WaterComponent: ' + c.name + 
+      ' code: ' + c.code +
+      ' price: ' + c.price + 
+      ' qty: ' + qty +
+      ' total: ' + lineTotal);
   }
 
   const water = 5 * sum;

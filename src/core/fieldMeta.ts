@@ -21,6 +21,7 @@ export interface FieldMeta {
    * и проверяется в `collectMissing` только при выполнении условия.
    */
   requiredWhen?: (input: InputData) => boolean;
+  optionalWhen?: (input: InputData) => boolean;
 }
 
 const isManual = (mode: string | null | undefined) => mode === 'manual';
@@ -102,6 +103,7 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'steamPipe.steamSpeedMs': {
     label: 'Предварительная скорость пара, м/с',
     section: 'steamPipe',
+    optionalWhen: (i) => i.steamPipe.mode === 'auto',
   },
 
   // === Конденсатоотводчик ===
@@ -109,26 +111,47 @@ export const FIELD_META: Record<string, FieldMeta> = {
     label: 'Режим подбора (конденсатоотводчик)',
     section: 'condensateTrap',
   },
-  'condensateTrap.trapReserveFactor': { label: 'Запас на расход', section: 'condensateTrap' },
 
   // === Регулирующий клапан ===
   'controlValve.mode': { label: 'Режим подбора (РК)', section: 'controlValve' },
   'controlValve.valveDeltaPAssumed': {
     label: 'Перепад на клапане, Бар',
     section: 'controlValve',
+    optionalWhen: (i) => i.controlValve.mode === 'auto',
   },
-  'controlValve.valveType': { label: 'Тип РК', section: 'controlValve' },
-  'controlValve.valveDu': { label: 'Ду РК', section: 'controlValve' },
+  'controlValve.valveType': {
+    label: 'Тип РК',
+    section: 'controlValve',
+    optionalWhen: (i) => i.controlValve.mode === 'auto',
+  },
+  'controlValve.valveDu': {
+    label: 'Ду РК',
+    section: 'controlValve',
+    optionalWhen: (i) => i.controlValve.mode === 'auto',
+  },
   'controlValve.actuatorControl': {
     label: 'Тип управления привода',
     section: 'controlValve',
+    optionalWhen: (i) => i.controlValve.mode === 'auto',
   },
-  'controlValve.actuatorVoltage': { label: 'Напряжение привода', section: 'controlValve' },
-  'controlValve.actuatorSuSd': { label: 'SU|SD привода', section: 'controlValve' },
+  'controlValve.actuatorVoltage': {
+    label: 'Напряжение привода',
+    section: 'controlValve',
+    optionalWhen: (i) => i.controlValve.mode === 'auto',
+  },
+  'controlValve.actuatorSuSd': {
+    label: 'SU|SD привода',
+    section: 'controlValve',
+    optionalWhen: (i) => i.controlValve.mode === 'auto',
+  },
 
   // === Предохранительный клапан ===
   'safetyValve.mode': { label: 'Режим подбора (ПК)', section: 'safetyValve' },
-  'safetyValve.safetyValveDu': { label: 'Диаметр отвода ПК, мм', section: 'safetyValve' },
+  'safetyValve.safetyValveDu': {
+    label: 'Диаметр отвода ПК, мм',
+    section: 'safetyValve',
+    optionalWhen: (i) => i.safetyValve.mode === 'auto',
+  },
 
   // === Вторичный контур ===
   'secondaryCircuit.mode': {
@@ -138,10 +161,12 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'secondaryCircuit.secondaryPreliminarySpeed': {
     label: 'Скорость в первом приближении, м/с',
     section: 'secondaryCircuit',
+    optionalWhen: (i) => i.secondaryCircuit.mode === 'auto',
   },
   'secondaryCircuit.secondaryStandardDu': {
     label: 'Стандартный Ду вторичного контура, мм',
     section: 'secondaryCircuit',
+    optionalWhen: (i) => i.secondaryCircuit.mode === 'auto',
   },
   'secondaryCircuit.editStandardDu': {
     label: 'Разрешение редактировать Ду',
@@ -157,14 +182,10 @@ export const FIELD_META: Record<string, FieldMeta> = {
 
   // === Подпитка ===
   'makeUp.mode': { label: 'Режим подбора (подпитка)', section: 'makeUp' },
-  'makeUp.makeupVolumeCoef': { label: 'Коэффициент объёма, л/кВт', section: 'makeUp' },
-  'makeUp.makeupPreliminarySpeed': {
-    label: 'Скорость в первом приближении, м/с',
-    section: 'makeUp',
-  },
   'makeUp.makeupStandardDu': {
     label: 'Стандартный Ду подпитки, мм',
     section: 'makeUp',
+    optionalWhen: (i) => i.makeUp.mode === 'auto',
   },
   'makeUp.editStandardDu': {
     label: 'Разрешение редактировать Ду (подпитка)',
@@ -179,13 +200,31 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'secondaryArmature.connectionType': {
     label: 'Тип присоединения',
     section: 'secondaryArmature',
+    requiredWhen: (i) =>
+      isManual(i.secondaryArmature.mode) ||
+      i.secondaryArmature.mode === 'auto',
   },
-  'secondaryArmature.valveName': { label: 'Запорный клапан', section: 'secondaryArmature' },
+  'secondaryArmature.valveName': {
+    label: 'Запорный клапан',
+    section: 'secondaryArmature',
+    requiredWhen: (i) =>
+      isManual(i.secondaryArmature.mode) ||
+      i.secondaryArmature.mode === 'auto',
+  },
   'secondaryArmature.checkValveName': {
     label: 'Обратный клапан',
     section: 'secondaryArmature',
+    requiredWhen: (i) =>
+      isManual(i.secondaryArmature.mode) ||
+      i.secondaryArmature.mode === 'auto',
   },
-  'secondaryArmature.filterName': { label: 'Фильтр', section: 'secondaryArmature' },
+  'secondaryArmature.filterName': {
+    label: 'Фильтр',
+    section: 'secondaryArmature',
+    requiredWhen: (i) =>
+      isManual(i.secondaryArmature.mode) ||
+      i.secondaryArmature.mode === 'auto',
+  },
 
   // === Арматура · Подпитка ===
   'makeupArmature.mode': {
@@ -195,15 +234,28 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'makeupArmature.connectionType': {
     label: 'Тип присоединения',
     section: 'makeupArmature',
+    requiredWhen: (i) =>
+      isManual(i.makeupArmature.mode) ||
+      i.makeupArmature.mode === 'auto',
   },
-  'makeupArmature.valveName': { label: 'Запорный клапан', section: 'makeupArmature' },
-  'makeupArmature.checkValveName': { label: 'Обратный клапан', section: 'makeupArmature' },
+  'makeupArmature.valveName': {
+    label: 'Запорный клапан',
+    section: 'makeupArmature',
+    requiredWhen: (i) =>
+      isManual(i.makeupArmature.mode) ||
+      i.makeupArmature.mode === 'auto',
+  },
+  'makeupArmature.checkValveName': {
+    label: 'Обратный клапан',
+    section: 'makeupArmature',
+    requiredWhen: (i) =>
+      isManual(i.makeupArmature.mode) ||
+      i.makeupArmature.mode === 'auto',
+  },
 
   // === Насос ===
   'choicePump.pumpName': { label: 'Название насоса', section: 'choicePump' },
   'choicePump.pumpCode': { label: 'Код насоса', section: 'choicePump' },
-  'choicePump.headM': { label: 'Напор насоса, м.вод.ст.', section: 'choicePump' },
-  'choicePump.flowM3h': { label: 'Расход насоса, м³/ч', section: 'choicePump' },
 
   // === ПТО ===
   'pto.name': { label: 'Название ПТО', section: 'pto' },
@@ -245,7 +297,9 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'results.steamPipe.standardDiameterMm': {
     label: 'Стандартный Ду паропровода, мм',
     section: 'steamPipe',
-    requiredWhen: (i) => isManual(i.steamPipe.mode),
+    requiredWhen: (i) =>
+      isManual(i.steamPipe.mode) ||
+      i.steamPipe.mode === 'auto',
   },
   'results.steamPipe.pipeCrossSectionAreaM2': {
     label: 'Площадь сечения трубы, м²',
@@ -258,7 +312,11 @@ export const FIELD_META: Record<string, FieldMeta> = {
 
   // === Результаты: конденсатоотводчик ===
   'results.trap.trapSteamFlowKgH': { label: 'Расход пара, кг/ч', section: 'condensateTrap' },
-  'results.trap.trapReserveFactor': { label: 'Запас на расход', section: 'condensateTrap' },
+  'condensateTrap.trapReserveFactor': {
+    label: 'Запас на расход',
+    section: 'condensateTrap',
+    optionalWhen: (i) => i.condensateTrap.mode === 'auto',
+  },
   'results.trap.trapDeltaP': { label: 'Перепад давления, Бар', section: 'condensateTrap' },
   'results.trap.trapRequiredFlowKgH': {
     label: 'Требуемый расход, кг/ч',
@@ -267,22 +325,30 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'results.trap.trapDu': {
     label: 'Ду конденсатоотводчика, мм',
     section: 'condensateTrap',
-    requiredWhen: (i) => isManual(i.condensateTrap.mode),
+    requiredWhen: (i) =>
+      isManual(i.condensateTrap.mode) ||
+      i.condensateTrap.mode === 'auto',
   },
   'results.trap.trapDesignDeltaP': {
     label: 'Расчётный перепад, Бар',
     section: 'condensateTrap',
-    requiredWhen: (i) => isManual(i.condensateTrap.mode),
+    requiredWhen: (i) =>
+      isManual(i.condensateTrap.mode) ||
+      i.condensateTrap.mode === 'auto',
   },
   'results.trap.trapTypeDeltaP': {
     label: 'Перепад конденсатоотводчика, Бар',
     section: 'condensateTrap',
-    requiredWhen: (i) => isManual(i.condensateTrap.mode),
+    requiredWhen: (i) =>
+      isManual(i.condensateTrap.mode) ||
+      i.condensateTrap.mode === 'auto',
   },
   'results.trap.trapActualCapacityKgH': {
     label: 'Пропускная способность конденсатоотводчика, кг/ч',
     section: 'condensateTrap',
-    requiredWhen: (i) => isManual(i.condensateTrap.mode),
+    requiredWhen: (i) =>
+      isManual(i.condensateTrap.mode) ||
+      i.condensateTrap.mode === 'auto',
   },
   'results.trap.trapSelectedDeltaP': {
     label: 'Выбранный перепад, Бар',
@@ -313,11 +379,8 @@ export const FIELD_META: Record<string, FieldMeta> = {
     section: 'controlValve',
   },
   'results.controlValve.valveType': { label: 'Тип РК', section: 'controlValve' },
-  'results.controlValve.valveDu': { label: 'Ду РК', section: 'controlValve' },
-  'results.controlValve.valveKvActual': {
-    label: 'Фактический Kv, м³/ч',
-    section: 'controlValve',
-  },
+
+
   'results.controlValve.valveActualDeltaP': {
     label: 'Фактический перепад, Бар',
     section: 'controlValve',
@@ -348,23 +411,49 @@ export const FIELD_META: Record<string, FieldMeta> = {
       filled(i.controlValve.valveType) &&
       filled(i.controlValve.valveDu),
   },
+  'results.controlValve.valveDu': {
+    label: 'Ду РК',
+    section: 'controlValve',
+    requiredWhen: (i) =>
+      isManual(i.controlValve.mode) ||
+      i.controlValve.mode === 'auto',
+  },
+  'results.controlValve.valveKvActual': {
+    label: 'Фактический Kv, м³/ч',
+    section: 'controlValve',
+    requiredWhen: (i) =>
+      isManual(i.controlValve.mode) ||
+      i.controlValve.mode === 'auto',
+  },
   'results.controlValve.actuatorControlType': {
     label: 'Тип управления привода',
     section: 'controlValve',
+    requiredWhen: (i) =>
+      isManual(i.controlValve.mode) ||
+      i.controlValve.mode === 'auto',
   },
   'results.controlValve.actuatorVoltage': {
     label: 'Напряжение привода',
     section: 'controlValve',
+    requiredWhen: (i) =>
+      isManual(i.controlValve.mode) ||
+      i.controlValve.mode === 'auto',
   },
   'results.controlValve.actuatorSuSd': {
     label: 'SU|SD привода',
     section: 'controlValve',
+    requiredWhen: (i) =>
+      isManual(i.controlValve.mode) ||
+      i.controlValve.mode === 'auto',
   },
 
   // === Результаты: предохранительный клапан ===
   'results.safetyValve.safetyValveDuMm': {
     label: 'Ду отвода ПК, мм',
     section: 'safetyValve',
+    requiredWhen: (i) =>
+      isManual(i.safetyValve.mode) ||
+      i.safetyValve.mode === 'auto',
   },
 
   // === Результаты: вторичный контур ===
@@ -383,25 +472,41 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'results.secondaryCircuit.secondaryStandardDuMm': {
     label: 'Стандартный Ду, мм',
     section: 'secondaryCircuit',
+    requiredWhen: (i) =>
+      isManual(i.secondaryCircuit.mode) ||
+      i.secondaryCircuit.mode === 'auto',
   },
   'results.secondaryCircuit.secondaryActualSpeedMs': {
     label: 'Фактическая скорость, м/с',
     section: 'secondaryCircuit',
+    requiredWhen: (i) =>
+      isManual(i.secondaryCircuit.mode) ||
+      i.secondaryCircuit.mode === 'auto',
   },
 
   // === Результаты: циркуляционные насосы ===
-  'results.pumps.pumpFlowM3h': { label: 'Расход насоса, м³/ч', section: 'pumps' },
-  'results.pumps.pumpHeadM': { label: 'Напор насоса, м.вод.ст.', section: 'pumps' },
+  'results.pumps.pumpFlowM3h': {
+    label: 'Расход насоса, м³/ч',
+    section: 'pumps',
+    requiredWhen: () => true,
+  },
+  'results.pumps.pumpHeadM': {
+    label: 'Напор насоса, м.вод.ст.',
+    section: 'pumps',
+    requiredWhen: () => true,
+  },
 
   // === Результаты: подпитка ===
-  'results.makeUp.makeupVolumeCoef': {
+  'makeUp.makeupVolumeCoef': {
     label: 'Коэффициент объёма, л/кВт',
     section: 'makeUp',
+    optionalWhen: (i) => i.makeUp.mode === 'auto',
   },
   'results.makeUp.makeupFlowM3h': { label: 'Расход подпитки, м³/ч', section: 'makeUp' },
-  'results.makeUp.makeupPreliminarySpeed': {
-    label: 'Предварительная скорость, м/с',
+  'makeUp.makeupPreliminarySpeed': {
+    label: 'Скорость в первом приближении, м/с',
     section: 'makeUp',
+    optionalWhen: (i) => i.makeUp.mode === 'auto',
   },
   'results.makeUp.makeupEstimatedDuMm': {
     label: 'Расчётный Ду, мм',
@@ -410,10 +515,16 @@ export const FIELD_META: Record<string, FieldMeta> = {
   'results.makeUp.makeupStandardDuMm': {
     label: 'Стандартный Ду, мм',
     section: 'makeUp',
+    requiredWhen: (i) =>
+      isManual(i.makeUp.mode) ||
+      i.makeUp.mode === 'auto',
   },
   'results.makeUp.makeupActualSpeedMs': {
     label: 'Фактическая скорость, м/с',
     section: 'makeUp',
+    requiredWhen: (i) =>
+      isManual(i.makeUp.mode) ||
+      i.makeUp.mode === 'auto',
   },
 };
 
@@ -507,6 +618,10 @@ export function collectMissing(input: InputData): string[] {
   const missing: string[] = [];
 
   const walk = (obj: unknown, prefix: string) => {
+    // Если поле помечено как «необязательное в текущем режиме» — пропускаем
+    const meta = FIELD_META[prefix];
+    if (meta?.optionalWhen?.(input)) return;
+
     if (isEmptyValue(obj)) {
       missing.push(prefix);
       return;
@@ -533,7 +648,7 @@ export function collectMissing(input: InputData): string[] {
     }
   }
 
-  return missing;
+  return Array.from(new Set(missing));
 }
 
 // ==========================================
@@ -617,12 +732,10 @@ export const TAB_FIELDS: Record<string, string[]> = {
   'safety-valve': [
     'safetyValve.mode',
     'safetyValve.safetyValveDu',
-    // если на вкладке видны глобальные поля — добавь их сюда:
-    // 'system.loadKw',
-    // 'steamFlow.steamPressureBar',
-    // 'steamThermo.enthalpySteam',
-    // 'steamThermo.enthalpyCondensate',
-    // 'steamThermo.specificVolumeSteam',
+    'system.loadKw',
+    'steamFlow.steamPressureBar',
+    'steamThermo.enthalpySteam',
+    'steamThermo.enthalpyCondensate',
   ],
 
   secondary: [
@@ -663,8 +776,6 @@ export const TAB_FIELDS: Record<string, string[]> = {
     'secondaryArmature.valveName',
     'secondaryArmature.checkValveName',
     'secondaryArmature.filterName',
-    'secondaryCircuit.secondaryStandardDu',
-    'secondaryCircuit.editStandardDu',
     'system.loadKw',
     'system.supplyTempC',
     'system.returnTempC',
@@ -677,7 +788,6 @@ export const TAB_FIELDS: Record<string, string[]> = {
     'makeupArmature.checkValveName',
     'makeUp.makeupVolumeCoef',
     'makeUp.makeupPreliminarySpeed',
-    'makeUp.makeupStandardDu',
     'makeUp.editStandardDu',
     'system.loadKw',
     'system.supplyTempC',
@@ -688,8 +798,6 @@ export const TAB_FIELDS: Record<string, string[]> = {
   'pump-choice': [
     'choicePump.pumpName',
     'choicePump.pumpCode',
-    'choicePump.headM',
-    'choicePump.flowM3h',
   ],
 
   pto: [

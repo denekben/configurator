@@ -1,32 +1,22 @@
 // src/components/form/tabs/ChoiceMakeupArmatureTab.tsx
 
-import { Controller, useFormContext, useWatch } from 'react-hook-form';
+import { useEffect, useMemo, useRef } from 'react';
+import { useFormContext, useWatch } from 'react-hook-form';
 import {
   Box,
   Typography,
   Divider,
-  Checkbox,
-  FormControlLabel,
-  Tooltip,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
   FormHelperText,
 } from '@mui/material';
 import { SectionCard } from '../../controls/SectionCard';
-import { TextControl } from '../../controls/TextControl';
 import { SelectControl } from '../../controls/SelectControl';
 import { RadioControl } from '../../controls/RadioControl';
-import { GlobalDataWrapper } from '../GlobalDataWrapper';
+import { ResultRow } from '../ResultRow';
 import type { InputData } from '../../../core/types';
+import { selectMakeupArmature } from '../../../core/calc/choiceMakeupArmatureTabCalc';
 
 const REQUIRED_MSG = 'Обязательное поле';
-const NEGATIVE_MSG = 'Значение не может быть отрицательным';
 const MODE_REQUIRED_MSG = 'Выберите режим подбора';
-
-const STANDARD_DUS = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300]
-  .map(v => ({ value: String(v), label: String(v) }));
 
 const CONNECTION_OPTIONS = [
   { value: 'thread', label: 'Резьба' },
@@ -63,40 +53,103 @@ function toNumberOrNull(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+const CONNECTION_LABEL: Record<string, string> = {
+  thread: 'Резьба',
+  weld: 'Сварка',
+  flange: 'Фланец',
+  interflange: 'Межфланцевое',
+};
+
+const VALVE_LABEL: Record<string, string> = Object.fromEntries(
+  VALVE_OPTIONS.map(o => [o.value, o.label]),
+);
+
+const CHECK_LABEL: Record<string, string> = Object.fromEntries(
+  CHECK_VALVE_OPTIONS.map(o => [o.value, o.label]),
+);
+
 export function ChoiceMakeupArmatureTab() {
-  const { control } = useFormContext<InputData>();
+  const { control, setValue } = useFormContext<InputData>();
 
   const tabModeRaw = useWatch({ control, name: 'makeupArmature.mode' });
   const tabMode = tabModeRaw ?? '';
   const modeEmpty = tabMode === '';
+  const isAuto = tabMode === 'auto';
   const isManual = tabMode === 'manual';
-  const editStandardDu = useWatch({ control, name: 'makeUp.editStandardDu' }) ?? false;
 
-  // Авторежим: мощность и объём системы
-  const loadKwInput = useWatch({ control, name: 'system.loadKw' });
-  const systemVolumeLInput = useWatch({ control, name: 'system.systemVolumeL' });
-
-  // Ручной режим: локальные поля
   const makeupStandardDuInput = useWatch({ control, name: 'makeUp.makeupStandardDu' });
   const connectionTypeInput = useWatch({ control, name: 'makeupArmature.connectionType' });
   const valveNameInput = useWatch({ control, name: 'makeupArmature.valveName' });
   const checkValveNameInput = useWatch({ control, name: 'makeupArmature.checkValveName' });
 
-  // Приведение к числам
-  const loadKwNum = toNumberOrNull(loadKwInput);
-  const systemVolumeLNum = toNumberOrNull(systemVolumeLInput);
+  const standardDuNum = toNumberOrNull(makeupStandardDuInput);
 
-  // Обязательность — авторежим
-  const loadKwEmpty = loadKwNum === null;
-  const loadKwNegative = loadKwNum !== null && loadKwNum < 0;
-  // systemVolumeL не обязателен, но отрицательное значение подсвечиваем
-  const systemVolumeLNegative = systemVolumeLNum !== null && systemVolumeLNum < 0;
-
-  // Обязательность — ручной режим
-  const makeupStandardDuEmpty = isEmptyString(makeupStandardDuInput);
+  const standardDuEmpty = isEmptyString(makeupStandardDuInput);
   const connectionTypeEmpty = isEmptyString(connectionTypeInput);
   const valveNameEmpty = isEmptyString(valveNameInput);
   const checkValveNameEmpty = isEmptyString(checkValveNameInput);
+
+  // Общие ошибки
+  const commonErrors =
+    modeEmpty ||
+    (isAuto
+      ? standardDuEmpty
+      : standardDuEmpty);
+
+  // Ручной: обязательные селекты
+  const manualErrors =
+    isManual &&
+    (connectionTypeEmpty || valveNameEmpty || checkValveNameEmpty);
+
+  const hasInputErrors = commonErrors || manualErrors;
+  const canCalc = !hasInputErrors;
+
+  // Авто-подбор (useMemo — чтобы ссылка не менялась при каждом рендере)
+  const autoResult = useMemo(
+    () =>
+      isAuto && canCalc && standardDuNum !== null
+        ? selectMakeupArmature(standardDuNum)
+        : null,
+    [isAuto, canCalc, standardDuNum],
+  );
+
+  // В авто — записываем вычисленные значения в форму (чтобы buildSpec их видел)
+  useEffect(() => {
+    if (!isAuto) return;
+    if (!canCalc) {
+      setValue('makeupArmature.connectionType', '');
+      setValue('makeupArmature.valveName', '');
+      setValue('makeupArmature.checkValveName', '');
+      return;
+    }
+    setValue(
+      'makeupArmature.connectionType',
+      (autoResult?.connectionType ?? '') as '' | 'thread' | 'weld' | 'flange' | 'interflange',
+    );
+    setValue(
+      'makeupArmature.valveName',
+      (autoResult?.valveName ?? '') as '' | 'BVR-R' | 'BVS-R' | 'RIDAN_ZDM' | 'RJIP_Premium_FF' | 'RJIP_Premium_FF_Reducer_16' | 'RJIP_Premium_FF_Reducer_25' | 'RJIP_Premium_WW' | 'RJIP_Standard_FF' | 'RJIP_Standard_WW',
+    );
+    setValue(
+      'makeupArmature.checkValveName',
+      (autoResult?.checkValveName ?? '') as '' | 'NRV_R' | 'NVD_812R' | 'RIDAN_ZOD',
+    );
+  }, [isAuto, canCalc, autoResult, setValue]);
+
+  // При переходе в ручной — очищаем авто-вычисленные значения.
+  const prevModeRef = useRef<string>('');
+
+  useEffect(() => {
+    const prev = prevModeRef.current;
+    prevModeRef.current = tabMode;
+
+    if (prev && prev !== tabMode && isManual) {
+      setValue('makeupArmature.connectionType', '');
+      setValue('makeupArmature.valveName', '');
+      setValue('makeupArmature.checkValveName', '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabMode]);
 
   return (
     <Box>
@@ -116,98 +169,9 @@ export function ChoiceMakeupArmatureTab() {
 
       <Divider sx={{ mb: 3 }} />
 
-      {/* Авторежим: только мощность и объём системы */}
-      {!isManual && !modeEmpty && (
-        <GlobalDataWrapper>
-          <SectionCard title="Данные по системам">
-            <TextControl
-              name="system.loadKw"
-              label="Мощность, кВт"
-              control={control}
-              type="number"
-              error={loadKwEmpty || loadKwNegative}
-              helperText={
-                loadKwEmpty
-                  ? REQUIRED_MSG
-                  : loadKwNegative
-                    ? NEGATIVE_MSG
-                    : undefined
-              }
-            />
-            <TextControl
-              name="system.systemVolumeL"
-              label="Объём системы (если есть), л"
-              control={control}
-              type="number"
-              error={systemVolumeLNegative}
-              helperText={systemVolumeLNegative ? NEGATIVE_MSG : undefined}
-            />
-          </SectionCard>
-        </GlobalDataWrapper>
-      )}
-
-      {/* Ручной режим: Ду, тип присоединения, наименование, обратный клапан */}
+      {/* Ручной — только 3 селекта (Ду не редактируется) */}
       {isManual && (
         <SectionCard title="Дополнительные параметры Выбор запорной арматуры (Подпитка)">
-          {/* Галочка «Редактировать Ду» — общий флаг с вкладкой «Подпитка» */}
-          <Controller
-            name="makeUp.editStandardDu"
-            control={control}
-            render={({ field }) => (
-              <Tooltip title="Может повлиять на расчёты других компонентов">
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={!!field.value}
-                      onChange={(e) => field.onChange(e.target.checked)}
-                      size="small"
-                    />
-                  }
-                  label={
-                    <Typography variant="body2" color="text.secondary">
-                      Редактировать Ду (повлияет на Подпитка)
-                    </Typography>
-                  }
-                  sx={{ mt: -1, mb: -1.5 }}
-                />
-              </Tooltip>
-            )}
-          />
-
-          {/* Стандартный Ду — блокируется без галочки */}
-          <Controller
-            name="makeUp.makeupStandardDu"
-            control={control}
-            render={({ field }) => (
-              <FormControl
-                fullWidth
-                size="small"
-                error={makeupStandardDuEmpty}
-                disabled={!editStandardDu}
-              >
-                <InputLabel id="arm-makeup-standard-du-label">Стандартный Ду</InputLabel>
-                <Select
-                  labelId="arm-makeup-standard-du-label"
-                  id="arm-makeup-standard-du-select"
-                  value={field.value ?? ''}
-                  label="Стандартный Ду"
-                  onChange={(e) => field.onChange(e.target.value)}
-                  onBlur={field.onBlur}
-                  inputRef={field.ref}
-                >
-                  {STANDARD_DUS.map(opt => (
-                    <MenuItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </MenuItem>
-                  ))}
-                </Select>
-                {makeupStandardDuEmpty && (
-                  <FormHelperText>{REQUIRED_MSG}</FormHelperText>
-                )}
-              </FormControl>
-            )}
-          />
-
           <SelectControl
             name="makeupArmature.connectionType"
             label="Тип присоединения"
@@ -216,7 +180,6 @@ export function ChoiceMakeupArmatureTab() {
             error={connectionTypeEmpty}
             helperText={connectionTypeEmpty ? REQUIRED_MSG : undefined}
           />
-
           <SelectControl
             name="makeupArmature.valveName"
             label="Наименование"
@@ -225,7 +188,6 @@ export function ChoiceMakeupArmatureTab() {
             error={valveNameEmpty}
             helperText={valveNameEmpty ? REQUIRED_MSG : undefined}
           />
-
           <SelectControl
             name="makeupArmature.checkValveName"
             label="Обратный клапан"
@@ -235,6 +197,46 @@ export function ChoiceMakeupArmatureTab() {
             helperText={checkValveNameEmpty ? REQUIRED_MSG : undefined}
           />
         </SectionCard>
+      )}
+
+      {/* Авто — результаты */}
+      {isAuto && canCalc && standardDuNum !== null && (
+        <>
+          <Divider sx={{ my: 4, borderBottomWidth: 2, borderColor: '#8B0000' }} />
+          <Box>
+            <Typography variant="h6" gutterBottom>Результаты расчёта</Typography>
+
+            <ResultRow
+              label="Ду (из Подпитки)"
+              value={String(standardDuNum)}
+              unit="мм"
+            />
+
+            {autoResult === null ? (
+              <FormHelperText error sx={{ mx: 1.75, mt: 1, color: 'error.main' }}>
+                Не удалось подобрать арматуру: Ду некорректен.
+              </FormHelperText>
+            ) : (
+              <>
+                <ResultRow
+                  label="Тип присоединения"
+                  value={CONNECTION_LABEL[autoResult.connectionType] ?? autoResult.connectionType}
+                  unit=""
+                />
+                <ResultRow
+                  label="Наименование (запорный клапан)"
+                  value={VALVE_LABEL[autoResult.valveName] ?? autoResult.valveName}
+                  unit=""
+                />
+                <ResultRow
+                  label="Обратный клапан"
+                  value={CHECK_LABEL[autoResult.checkValveName] ?? autoResult.checkValveName}
+                  unit=""
+                />
+              </>
+            )}
+          </Box>
+        </>
       )}
     </Box>
   );

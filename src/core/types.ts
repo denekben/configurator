@@ -167,8 +167,6 @@ export interface ChoicePtoParams {
 export interface ChoicePumpParams {
   pumpName: string;
   pumpCode: string;
-  headM: number | null;
-  flowM3h: number | null;
 }
 
 export interface DesignData {
